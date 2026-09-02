@@ -1,0 +1,10 @@
+{
+  "recommendations": [
+    "ms-python.python",
+    "ms-toolsai.jupyter",
+    "bernhard-42.ocp-cad-viewer",
+    "slevesque.vscode-3dviewer",
+    "Antyos.openscad",
+    "thijsdaniels.vscode-openscad-preview"
+  ]
+}
