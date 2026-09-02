@@ -42,7 +42,17 @@ Flag utili: `--skip-apps` (solo Python), `--skip-orca` (OpenSCAD sì, Orca no �
 
 `python scripts/u1 doctor` è ok quando `ok: true` e `tiers.core_llm_cad_loop: true`. Orca assente è un warning: puoi comunque generare il 3MF e aprirlo dopo.
 
-Dettaglio: [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md).
+### Un click in VS Code (anche se non sai cos’è Python)
+
+Apri **questa cartella** in VS Code. Poi:
+
+1. Mac: **Cmd+Shift+P** — Windows: **Ctrl+Shift+P**
+2. Scrivi `interprete` → **Python: Select Interpreter**
+3. Scegli la riga con **`.venv`** e **`3.12`**. Non quella con `3.14`.
+
+È come scegliere la cassetta degli attrezzi del progetto, non quella del computer. Guida con le schermate a parole: [`docs/SCEGLI_PYTHON.md`](docs/SCEGLI_PYTHON.md).
+
+Dettaglio tecnico: [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md).
 
 ## Cosa deve leggere un LLM
 
