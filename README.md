@@ -111,6 +111,25 @@ python scripts/u1 printer status|snapshot|upload|preflight|start ...
 
 ---
 
+## Frequently Asked Questions (FAQ)
+
+**How do I connect my 3D printer to an AI agent (Claude Code, Cursor, Codex, Copilot, Antigravity)?**  
+Give your AI agent the link `https://github.com/TizianoCarpentieri/snapmaker_AI_Agent`. It clones the toolkit, runs the 1-command `uv` bootstrap, detects your local slicer via `u1 discover`, and guides you through setting up your printer profile. You can start immediately in Level 0 (Slicer-First `.3mf`, zero network setup) or opt into Klipper/Moonraker LAN control (Levels 1–2).
+
+**Does this work only with Snapmaker U1, or also with Bambu Lab, Prusa, Creality, Elegoo, Voron, or Anycubic?**  
+It was born on Snapmaker U1 (with full native 4-toolhead support), and it is designed to be adaptive across any FDM 3D printer. Built-in presets cover Snapmaker U1, Bambu Lab (P1/X1/A1/H2D), Prusa (MK4/Core One/MINI/XL), Creality (K1/K2/Ender-3 V3), Voron 2.4, generic Klipper/Moonraker printers (Elegoo Neptune 4, QIDI, Sovol), and any Marlin/FDM printer via `fdm-generic`.
+
+**Can an AI agent generate 3D printable STL or 3MF files if I don't know CAD or OpenSCAD?**  
+Yes. You describe the object in plain language (optionally with a photo or rough measurements). The agent asks one simple question at a time, writes parametric OpenSCAD/CAD code, compiles the mesh, renders 4-view PNG previews for your approval, checks wall thickness and bed fit (DfAM), and outputs a ready-to-print `.3mf`.
+
+**Can the AI damage my 3D printer by writing bad G-code?**  
+No. The toolkit forbids the LLM from writing G-code or raw STL triangles by hand. Real G-code is generated only by your official slicer (Snapmaker Orca, OrcaSlicer, Bambu Studio, PrusaSlicer, or Cura). Even in opt-in network mode, uploads default to `print=false`, `u1 check-gcode` validates temperatures and travel limits, and Level 2 requires deterministic `preflight` checks plus an explicit human `START PRINT` confirmation.
+
+**Do I need Python installed on Windows, macOS, or Linux?**  
+No. `scripts/bootstrap.ps1` (Windows) and `scripts/bootstrap.sh` (macOS/Linux) install `uv` and manage an isolated Python 3.12 `.venv` automatically, and `scripts/u1` uses `.venv` without manual activation.
+
+---
+
 <a id="italiano"></a>
 
 ## Italiano
@@ -143,3 +162,14 @@ Serve solo un agente AI con accesso a terminale e file locali (Windows, macOS o 
 5. **Sicurezza rigida**: l'AI non scrive mai G-code né triangoli STL a mano, e nessuna stampa può partire senza conferma esplicita.
 
 Per la mappa completa dei file e dei comandi vedi [PROJECT_INDEX.md](PROJECT_INDEX.md), [AGENTS.md](AGENTS.md) e [docs/SCEGLI_PYTHON.md](docs/SCEGLI_PYTHON.md).
+
+### Domande frequenti (FAQ)
+
+- **Come collego la mia stampante 3D a un agente AI (Claude Code, Cursor, Codex, Copilot, Antigravity)?**  
+  Dai al tuo agente AI il link `https://github.com/TizianoCarpentieri/snapmaker_AI_Agent`. Clona il toolkit, esegue il bootstrap automatico con `uv`, rileva il tuo slicer locale con `u1 discover` e ti guida a configurare il profilo della stampante. Puoi iniziare subito in Livello 0 (`.3mf` pronto per lo slicer, zero configurazione di rete) oppure attivare l'integrazione LAN Klipper/Moonraker (Livelli 1–2).
+- **Funziona solo con Snapmaker U1 o anche con Bambu Lab, Prusa, Creality, Elegoo, Voron e altre FDM?**  
+  È nato su Snapmaker U1 (supporto nativo completo a 4 testine), ma è progettato per adattarsi a qualsiasi stampante 3D FDM: include preset per Snapmaker U1, Bambu Lab (P1/X1/A1/H2D), Prusa (MK4/Core One/MINI/XL), Creality (K1/K2/Ender-3 V3), Voron 2.4, qualsiasi stampante Klipper/Moonraker (Elegoo Neptune 4, QIDI, Sovol) e qualsiasi Marlin/FDM via `fdm-generic`.
+- **Serve conoscere CAD, OpenSCAD o Python?**  
+  No. Descrivi il pezzo a parole (o con una foto/misure): l'agente genera il CAD parametrico, ti mostra le anteprime 3D, controlla spessori e dimensioni del piatto (DfAM) e prepara il `.3mf`. Il bootstrap gestisce Python 3.12 in automatico tramite `uv`.
+- **L'AI può danneggiare la stampante scrivendo G-code sbagliato?**  
+  No: il toolkit vieta all'AI di inventare G-code a mano. Il G-code nasce solo dal tuo slicer ufficiale (Snapmaker Orca, OrcaSlicer, Bambu Studio, PrusaSlicer, Cura), l'upload di rete usa sempre `print=false`, e l'avvio stampa (Livello 2) è bloccato nel codice finché `preflight` non è verde e l'umano non conferma esplicitamente con `AVVIA STAMPA` / `START PRINT`.
