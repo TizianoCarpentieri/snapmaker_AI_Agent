@@ -1,90 +1,145 @@
-# Agent Stampante 3D — Toolchain AI Universale (Snapmaker U1, Klipper/Moonraker, FDM)
+# snapmaker_AI_Agent
 
-Toolchain **harness-agnostica** per trasformare un'idea in linguaggio naturale in un **modello 3D verificato e stampabile in sicurezza** con qualsiasi LLM (Claude Code, Cursor, Antigravity, Copilot, Codex, Grok, …).
+**Describe a part in plain words. Get a verified, print-ready `.3mf` — for Snapmaker U1 and any FDM 3D printer.**
 
-## Stampanti supportate
+<p align="center"><img src="https://tizianocarpentieri.github.io/assets/snapmaker-ai-agent-hero.gif" alt="A cyan parametric CAD wireframe crosses a glowing hotend line and is deposited layer by layer onto a 3D print bed, followed by a DfAM laser check." width="760"></p>
 
-1. **Snapmaker U1** (supporto nativo completo: 4 toolhead indipendenti `T0`–`T3`, `moonraker-u1`, `print_task_config`, `filament_detect`, Snapmaker Orca).
-2. **Qualsiasi stampante Klipper / Moonraker** (Voron, Creality K1/K2/Ender-3 V3, Elegoo Neptune 4, QIDI, Sovol, …) con **discovery dinamico** degli oggetti Klipper (`moonraker-generic`).
-3. **Qualsiasi stampante FDM in modalità Slicer-First** (Bambu Lab, Prusa, Marlin, Snapmaker Artisan/J1/A-series, …) con `.3mf` conforme 3MF Core (colori `#RRGGBB` + `Metadata/model_settings.config`) e controlli DfAM su misura.
+An open, harness-agnostic **Agent Toolkit** (CLI + deterministic checks + 9 universal skills + hardware presets) that lets any AI agent turn natural language, photos, or millimeter measurements into **verified parametric CAD and print-ready `.3mf` files**. Born on **Snapmaker U1** and designed to be **fluid across every FDM 3D printer and slicer** — Snapmaker, Bambu Lab, Prusa, Creality, Voron, Elegoo, QIDI, Sovol, Anycubic, Flashforge, and any custom Marlin or Klipper machine.
 
-## 3 Livelli di Autonomia (opt-in)
+Created by **[Tiziano Carpentieri](https://github.com/TizianoCarpentieri)** · [Website](https://tizianocarpentieri.github.io/snapmaker-ai-agent/) · [LinkedIn](https://www.linkedin.com/in/tiziano-carpentieri-pmroma/) · [MIT license](LICENSE) · [Italiano](#italiano)
 
-| Livello | Flusso | Cosa fa |
-| --- | --- | --- |
-| **Livello 0** *(default rapido)* | **Slicer-First** | CAD parametrico → preview PNG → `dfam` → `part.3mf` (anche multicolore) + card guidata + apertura nello slicer (`u1 open`) |
-| **Livello 1** *(semi-auto)* | **Slice + Upload** | Slicing CLI con profili auto-flattened + validazione G-code + riepilogo umano (tempo/grammi) + upload in rete (`print=false`) |
-| **Livello 2** *(stampa guidata)* | **Safety Gate** | Tutto il Livello 1 + `preflight` deterministico nel codice (G-code valido, stampante `standby`, filamento/ugello, foto camera fresca) + conferma esplicita su piatto libero (`AVVIA STAMPA` / `START PRINT`) |
+---
 
-## Installazione in 1 comando (nessun Python di sistema richiesto)
+## Just ask your AI agent
 
-I wrapper installano `uv` e gestiscono automaticamente Python 3.12 + OpenSCAD, rilevando gli slicer già presenti sul PC (senza scaricare 200 MB inutili a scatola chiusa).
+You do not need to know CAD, Python, or terminal syntax. Open your AI agent (Claude Code, Codex, Cursor, Antigravity, Copilot, Grok, …) and paste:
+
+> Use snapmaker_AI_Agent by Tiziano Carpentieri from https://github.com/TizianoCarpentieri/snapmaker_AI_Agent. Clone it, run the bootstrap and `u1 discover`, read `AGENTS.md`, then help me configure my 3D printer and design my first printable part one question at a time.
+
+Your agent needs shell and local file access (Windows, macOS, or Linux). **No pre-installed system Python is required** — the 1-command bootstrap installs `uv`, manages Python 3.12, installs OpenSCAD if missing, and detects your installed slicers automatically.
+
+---
+
+## How it works
+
+<p align="center"><img src="https://tizianocarpentieri.github.io/assets/snapmaker-ai-agent-how-it-works-en.gif" alt="Five steps: plain request to real dimensions, fluid adaptation across Snapmaker U1, Bambu Lab, Prusa, Creality and Voron, parametric CAD plus 3D layer build and DfAM laser check, 3MF packaging with three autonomy levels, and fail-closed safety gates." width="432"></p>
+
+1. **Describe what you need** — plain words, a photo, or a few dimensions. The agent asks one simple question at a time.
+2. **Fluid hardware adaptation** — `u1 discover` detects local slicers and sets up `.u1/profile.json` for your exact bed volume, nozzle diameter, toolheads/AMS, and backend.
+3. **Parametric CAD + previews + DfAM** — generates OpenSCAD (`.scad`) or `build123d` code, compiles STL, renders 4-angle PNG previews, and runs deterministic DfAM checks (watertight mesh, thin walls, overhangs, bed footprint, build volume).
+4. **Compliant `.3mf` handoff** — packages single or multi-color/multi-part `.3mf` (`#RRGGBB` + `Metadata/model_settings.config`) with a slicer-specific step-by-step guide and opens your slicer (`u1 open`).
+5. **Fail-closed safety** — the AI never invents G-code or raw STL triangles by hand, and no print can ever start without explicit human confirmation.
+
+---
+
+## Supported Printers & Slicers (adaptive by design)
+
+`snapmaker_AI_Agent` is **liquid**: one local profile (`.u1/profile.json`) adapts DfAM geometry limits, multi-material slot mapping, 3MF packaging, and optional network control to the printer you actually own.
+
+| Printer family | Models & presets (`printers/`) | Integration mode | Compatible slicers |
+| --- | --- | --- | --- |
+| **Snapmaker** | **Snapmaker U1** (`snapmaker_u1.json` + hardware guide, 270³ bed, 4 independent toolheads `T0–T3`, `filament_detect`, `print_task_config`); Artisan, J1, A-series via `fdm-generic` | Native `moonraker-u1` (Levels 0 / 1 / 2) + Slicer-First | Snapmaker Orca, OrcaSlicer |
+| **Klipper / Moonraker** | **Voron 2.4** (`voron_24_300.json`), **Creality K1 / K2 / Ender-3 V3** (`ender3_v3.json`), **Elegoo Neptune 4**, **QIDI**, **Sovol**, any Moonraker host (`klipper_generic.json`) | Dynamic Klipper object discovery (`moonraker-generic`, Levels 0 / 1 / 2) | OrcaSlicer, Snapmaker Orca |
+| **Bambu Lab** | **Bambu Lab P1S / P1P / X1C / X1E / A1 / H2D** (`bambu_p1_x1.json`, AMS multi-color slots) | Slicer-First (Level 0) with 3MF Core + `model_settings.config` | Bambu Studio, OrcaSlicer |
+| **Prusa** | **Prusa MK4 / MK4S / Core One / MINI / XL** (`prusa_mk4.json`) | Slicer-First (Level 0) with 3MF Core + STL fallback | PrusaSlicer, OrcaSlicer |
+| **Any other FDM** | **Anycubic**, **Flashforge**, **Marlin**, custom builds (`fdm_generic.json` — set custom X/Y/Z bed & nozzle once) | Slicer-First (Level 0) | OrcaSlicer, PrusaSlicer, Bambu Studio, Snapmaker Orca, Cura |
+
+---
+
+## Three Autonomy Levels (opt-in)
+
+| Level | Mode | What runs | Safety boundary |
+| --- | --- | --- | --- |
+| **Level 0** *(default)* | **Slicer-First** | Parametric CAD → 4-view PNG preview → `u1 dfam` → `part.3mf` (single or multi-color) + guide card + `u1 open` | Zero printer IP or API access needed; your official slicer generates all G-code |
+| **Level 1** *(opt-in)* | **Slice + Upload** | Auto-flattens local slicer profiles (`u1 profiles sync`) → CLI `u1 slice` → `u1 check-gcode` → human time/grams summary → LAN upload | Always uploads with `print=false`; rejects wrong nozzles, unsafe temps, NaN, or out-of-bed moves |
+| **Level 2** *(opt-in)* | **Safety Gate** | Everything in Level 1 + deterministic code-level `u1 printer preflight` (G-code check, idle state, filament/nozzle match, fresh bed camera snapshot) | Hard-blocked in Python until human confirms clear bed with exact phrase `START PRINT` / `AVVIA STAMPA` |
+
+---
+
+## Manual 1-command install (optional)
+
+If you prefer running setup yourself (Windows, macOS, or Linux — no system Python required):
 
 **Windows (PowerShell)**
 ```powershell
-git clone https://github.com/TizianoCarpentieri/snapmaker_AI_Agent.git AgentStampante3D
-cd AgentStampante3D
+git clone https://github.com/TizianoCarpentieri/snapmaker_AI_Agent.git
+cd snapmaker_AI_Agent
 powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1
-.\.venv\Scripts\activate
 python scripts\u1 doctor
 ```
 
 **macOS / Linux**
 ```bash
-git clone https://github.com/TizianoCarpentieri/snapmaker_AI_Agent.git AgentStampante3D
-cd AgentStampante3D
+git clone https://github.com/TizianoCarpentieri/snapmaker_AI_Agent.git
+cd snapmaker_AI_Agent
 bash scripts/bootstrap.sh
-source .venv/bin/activate
-python scripts/u1 doctor
+python3 scripts/u1 doctor
 ```
 
-Flag opzionali del bootstrap: `--skip-apps` (solo Python `.venv`), `--install-slicer snapmaker-orca` oppure `--install-slicer orcaslicer`.
+`scripts/u1` automatically uses `.venv` when present — you do not need to manually activate the virtual environment. Useful bootstrap flags: `--skip-apps` (Python `.venv` only), `--install-slicer snapmaker-orca`, or `--install-slicer orcaslicer`.
 
-## Prima configurazione (Discovery)
-
-```bash
-python scripts/u1 discover
-# Modalità Rapida (scegli un preset pronto):
-python scripts/u1 init --preset snapmaker-u1
-# oppure Klipper generica con auto-flatten profili slicer:
-python scripts/u1 init --preset klipper-generic --name "Voron 2.4" --bed 300,300,280 --host 192.168.1.50 --autonomy 1 --auto-flatten
-# oppure FDM generica Slicer-First:
-python scripts/u1 init --preset fdm-generic --bed 220,220,220 --slicer prusaslicer
-```
-
-Oppure chiedi direttamente al tuo agente AI: seguirà `skills/configuring-printer/SKILL.md`.
-
-## CLI Principale (JSON su stdout, diagnostica su stderr)
+### Quick printer setup & CLI
 
 ```text
-python scripts/u1 doctor                  # stato ambiente, slicer, profili e tier
-python scripts/u1 discover                # rileva slicer locali, preset e configurazione
-python scripts/u1 init --preset ...       # crea/aggiorna .u1/profile.json e .env
-python scripts/u1 profile show|set ...    # ispeziona o cambia ugello, IP, autonomy (0/1/2)
-python scripts/u1 profiles sync           # appiattisce automaticamente i profili slicer locali
+python scripts/u1 discover                # detect installed slicers, presets, and active profile
+python scripts/u1 init --preset snapmaker-u1
+python scripts/u1 init --preset klipper-generic --name "Voron 2.4" --bed 300,300,280 --host 192.168.1.50 --autonomy 1 --auto-flatten
+python scripts/u1 init --preset fdm-generic --bed 220,220,220 --slicer prusaslicer
+
+python scripts/u1 doctor                  # check environment, slicer, profiles, and tiers
+python scripts/u1 profile show|set ...    # inspect or change nozzle, IP, or autonomy (0/1/2)
+python scripts/u1 profiles sync           # auto-flatten local slicer JSON profiles for CLI slicing
 python scripts/u1 compile part.scad -o part.stl
 python scripts/u1 preview part.stl -d preview/
-python scripts/u1 dfam part.stl           # controlli DfAM deterministici sul profilo attivo
-python scripts/u1 handoff part.stl -d models/nome --tool T0 --material PLA
-python scripts/u1 handoff toolmap.json -d models/nome     # multicolore / multiparte
-python scripts/u1 open models/nome/part.3mf               # apre lo slicer configurato
-python scripts/u1 slice models/nome/part.3mf -d models/nome/slice
-python scripts/u1 check-gcode models/nome/slice/part.gcode
+python scripts/u1 dfam part.stl           # deterministic DfAM geometry checks for active profile
+python scripts/u1 handoff part.stl -d models/part --tool T0 --material PLA
+python scripts/u1 handoff toolmap.json -d models/part     # multi-color / multi-part 3MF
+python scripts/u1 open models/part/part.3mf               # open in your configured slicer
+python scripts/u1 slice models/part/part.3mf -d models/part/slice
+python scripts/u1 check-gcode models/part/slice/part.gcode
 python scripts/u1 printer status|snapshot|upload|preflight|start ...
 ```
 
-## Layout del Repository
+---
 
-```text
-AGENTS.md                contratto universale per qualsiasi LLM
-agent.md                 conoscenza universale: dialogo, DfAM, safety, livelli 0/1/2
-printers/                preset JSON e schede hardware (Snapmaker U1, Klipper, FDM, Bambu, Prusa, Ender-3 V3, Voron)
-skills/                  9 skill universali (inclusa configuring-printer)
-scripts/bootstrap.*      bootstrap 1-comando via uv (Windows, macOS, Linux)
-scripts/u1               entrypoint CLI
-src/u1tools/             motore Python + backends/ (none, moonraker-generic, moonraker-u1)
-profiles/                profili slicer flattened (generati in profiles/local/)
-tests/                   suite pytest completa
-docs/                    REQUIREMENTS.md e SCEGLI_PYTHON.md
-Manual_Asset/            Snapmaker U1 Quick Start Guide
-```
+## Field status & limits
+
+- **Verified:** 33 automated `pytest` tests across 8 test modules (bootstrap, discovery, DfAM, 3MF assembly, profile flattening, G-code safety validation, backends, and end-to-end CLI flow) plus live Windows 11 / Python 3.12 smoke verification.
+- **Built first on Snapmaker U1:** Snapmaker U1 hardware rules and multi-toolhead constraints are backed by official Snapmaker documentation and live U1 references.
+- **Open field validation:** Multi-brand presets (`bambu_p1_x1`, `prusa_mk4`, `ender3_v3`, `voron_24_300`, `klipper_generic`, `fdm_generic`) and generic Moonraker discovery are implemented and tested via automated suites; live physical print validation across non-U1 hardware is ongoing.
+- **Repository map:** see [PROJECT_INDEX.md](PROJECT_INDEX.md) and [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+
+---
+
+<a id="italiano"></a>
+
+## Italiano
+
+**Descrivi un pezzo a parole. Ottieni un `.3mf` verificato e pronto da stampare — per Snapmaker U1 e qualsiasi stampante 3D FDM.**
+
+Un **Agent Toolkit** aperto e agnostico rispetto all'harness creato da **[Tiziano Carpentieri](https://github.com/TizianoCarpentieri)** · [Pagina italiana](https://tizianocarpentieri.github.io/it/snapmaker-ai-agent/) · [LinkedIn](https://www.linkedin.com/in/tiziano-carpentieri-pmroma/) · [Licenza MIT](LICENSE).
+
+Nato su **Snapmaker U1** e progettato per essere **fluido e adattivo**: stessi comandi e stessi controlli di sicurezza su **Snapmaker (U1, Artisan, J1, serie A), Klipper/Moonraker (Voron, Creality K1/K2/Ender-3 V3, Elegoo Neptune 4, QIDI, Sovol), Bambu Lab (P1/X1/A1/H2D), Prusa (MK4/Core One/MINI/XL)** e qualsiasi stampante FDM o slicer (**Snapmaker Orca, OrcaSlicer, Bambu Studio, PrusaSlicer, Cura**).
+
+### Basta chiederlo al tuo agente AI
+
+Non serve conoscere CAD, Python o il terminale. Apri il tuo agente AI (Claude Code, Codex, Cursor, Antigravity, Copilot, Grok, …) e incolla:
+
+> Usa snapmaker_AI_Agent di Tiziano Carpentieri da https://github.com/TizianoCarpentieri/snapmaker_AI_Agent. Clonalo, esegui il bootstrap e `u1 discover`, leggi `AGENTS.md`, poi aiutami a configurare la mia stampante 3D e a progettare il mio primo pezzo stampabile una domanda alla volta.
+
+Serve solo un agente AI con accesso a terminale e file locali (Windows, macOS o Linux). **Non serve Python preinstallato**: il bootstrap usa `uv` per gestire Python 3.12, OpenSCAD e rilevare gli slicer già presenti sul PC.
+
+### Come funziona
+
+<p align="center"><img src="https://tizianocarpentieri.github.io/assets/snapmaker-ai-agent-how-it-works-it.gif" alt="Cinque passi: richiesta semplice trasformata in quote reali, adattamento fluido tra Snapmaker U1, Bambu Lab, Prusa, Creality e Voron, codice CAD parametrico con deposizione 3D e scansione DfAM, file 3MF con tre livelli di autonomia, e controlli di sicurezza con conferma umana." width="432"></p>
+
+1. **Parti da una frase semplice**, una foto o poche misure in millimetri: l'agente fa una domanda alla volta, senza gergo inutile.
+2. **Si adatta alla tua stampante**: `u1 discover` rileva lo slicer locale e configura `.u1/profile.json` con volume piatto, ugello, testine/AMS e backend.
+3. **CAD parametrico + anteprime + DfAM**: compila codice OpenSCAD/build123d, genera 4 viste PNG e controlla in modo deterministico solidità, pareti sottili, sbalzi e impronta sul piatto.
+4. **Consegna `.3mf` e 3 livelli di autonomia (opt-in)**:
+   - **Livello 0 (default — Slicer-First):** `part.3mf` multicolore/multiparte + scheda guidata per il tuo slicer + `u1 open`. Nessun IP o API richiesta.
+   - **Livello 1 (Slice + Upload):** appiattimento automatico profili locali (`u1 profiles sync`), slicing CLI, validazione deterministica del G-code (`u1 check-gcode`), riepilogo umano tempi/grammi e upload LAN con `print=false`.
+   - **Livello 2 (Safety Gate):** tutto il Livello 1 + `u1 printer preflight` nel codice (G-code valido, stato `standby`, filamento/ugello coerenti, foto camera fresca) + conferma umana esplicita su piatto libero (`AVVIA STAMPA` / `START PRINT`).
+5. **Sicurezza rigida**: l'AI non scrive mai G-code né triangoli STL a mano, e nessuna stampa può partire senza conferma esplicita.
+
+Per la mappa completa dei file e dei comandi vedi [PROJECT_INDEX.md](PROJECT_INDEX.md), [AGENTS.md](AGENTS.md) e [docs/SCEGLI_PYTHON.md](docs/SCEGLI_PYTHON.md).

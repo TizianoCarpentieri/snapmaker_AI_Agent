@@ -1,14 +1,46 @@
 #!/usr/bin/env python3
-"""Run the u1 CLI without requiring an editable install."""
+"""Run the u1 CLI seamlessly using the project .venv when present."""
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
 
-from u1tools.cli import main  # noqa: E402
+
+def _venv_python() -> Path:
+    if os.name == "nt":
+        return ROOT / ".venv" / "Scripts" / "python.exe"
+    return ROOT / ".venv" / "bin" / "python"
+
+
+def _maybe_reexec_in_venv() -> int | None:
+    if os.environ.get("U1_NO_VENV_REEXEC") == "1":
+        return None
+    vpy = _venv_python()
+    if not vpy.is_file():
+        return None
+    try:
+        if Path(sys.executable).resolve() == vpy.resolve():
+            return None
+    except OSError:
+        return None
+    env = os.environ.copy()
+    env["U1_NO_VENV_REEXEC"] = "1"
+    return subprocess.call([str(vpy), str(Path(__file__).resolve()), *sys.argv[1:]], env=env)
+
+
+def _run() -> int:
+    reexec = _maybe_reexec_in_venv()
+    if reexec is not None:
+        return reexec
+    sys.path.insert(0, str(ROOT / "src"))
+    from u1tools.cli import main  # noqa: E402
+
+    return main()
+
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(_run())
