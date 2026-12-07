@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-stampante-u1"
-version = "0.1.0"
-description = "LLM toolchain for Snapmaker U1: compile CAD, inspect, DFM-validate, assemble 3MF, slice, talk to Moonraker."
+version = "0.2.0"
+description = "Universal 3D printing AI agent toolchain (Snapmaker U1, Klipper/Moonraker, Slicer-First FDM): discovery, CAD, DfAM, 3MF, validated slicing, safety-gated printing."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -18,6 +18,7 @@ dependencies = [
   "requests>=2.32",
   "scipy>=1.13",
   "networkx>=3.3",
+  "rtree>=1.3",
   "manifold3d>=2.5.1; python_version < '3.14'",
 ]
 

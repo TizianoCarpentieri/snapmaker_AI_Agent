@@ -13,6 +13,7 @@ src/*.egg-info/
 .DS_Store
 .env
 .env.local
+.u1/
 CLAUDE.local.md
 artifacts/
 artifacts/**

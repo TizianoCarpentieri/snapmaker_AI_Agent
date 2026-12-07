@@ -1,32 +1,54 @@
 ---
 name: assembling-3mf
-description: Use when packing one or more bodies into a 3MF with T0–T3 toolhead assignment, multi-color or multi-material U1 jobs, or a toolmap.json. Slash: /assembling-3mf
+description: Use when packing one or more bodies into a 3MF Core compliant package with real #RRGGBB colors, model_settings.config extruder mapping, and slicer-specific handoff instructions. Slash: /assembling-3mf
 ---
 
-# Assembling 3MF (toolchanger)
+# Assembling 3MF & Handoff
 
-La U1 ha 4 ugelli, non un AMS. Un corpo per materiale/colore, max 4 per plate. Mapping umano ≠ Klipper: vedi `agent.md` §4.
+Genera file `.3mf` conformi allo standard **3MF Core** (ID risorsa univoci, colori `#RRGGBB`) arricchiti con `Metadata/model_settings.config` per l'assegnazione automatica degli estrusori in **Snapmaker Orca, OrcaSlicer, Bambu Studio e PrusaSlicer**.
 
-## Toolmap
+Il numero massimo di filamenti distinti viene letto automaticamente da `.u1/profile.json` (`extruders`: 4 su Snapmaker U1, 1 su stampanti mono-estrusore, ecc.). Più corpi separati possono condividere lo stesso estrusore (es. scatola + coperchio su `T0`).
+
+## Handoff monocolore
+
+```bash
+python scripts/u1 handoff models/<nome>/part.stl -d models/<nome> --tool T0 --material PLA --color "#CCCCCC"
+```
+
+## Handoff multicolore / multiparte
+
+**Via A — tramite `toolmap.json`:**
 
 ```json
 {
   "title": "nome-pezzo",
   "objects": [
-    {"path": "models/nome/base.stl", "name": "base", "tool": "T0", "material": "PLA", "color": "#111111"},
-    {"path": "models/nome/logo.stl", "name": "logo", "tool": "T1", "material": "PLA", "color": "#f2f2f2"}
+    {"path": "base.stl", "name": "base", "tool": "T0", "material": "PLA", "color": "#111111"},
+    {"path": "logo.stl", "name": "logo", "tool": "T1", "material": "PLA", "color": "#F2F2F2"}
   ]
 }
 ```
 
 ```bash
+python scripts/u1 handoff models/<nome>/toolmap.json -d models/<nome>
+```
+
+**Via B — direttamente da CLI con `--part`:**
+
+```bash
+python scripts/u1 handoff -d models/<nome> \
+  --part models/<nome>/base.stl:T0:PLA:#111111 \
+  --part models/<nome>/logo.stl:T1:PLA:#F2F2F2
+```
+
+**Solo assemble (senza card di istruzioni):**
+
+```bash
 python scripts/u1 assemble models/<nome>/toolmap.json -o models/<nome>/part.3mf
 ```
 
-Un solo materiale: usa comunque `python scripts/u1 handoff …stl -d models/<nome>` così l’utente ha **sempre** un `part.3mf` da importare in Orca.
+## Dopo l'handoff
 
-## Dopo l’assemble
-
-- Nomi oggetto `T0_…`. Orca può comunque richiedere l’assegnazione estrusore in GUI: dillo all’utente.
-- Sidecar `part.toolmap.json` = verità del mapping. Non perdere T0 ≠ Toolhead 1.
-- 3MF di Bambu/Prusa/MakerWorld: non “aprire e sperare” (`agent.md` §5).
+- Viene generata la card personalizzata per lo slicer attivo (`APRI_IN_ORCA.md`, `APRI_IN_PRUSASLICER.md`, `APRI_IN_BAMBU_STUDIO.md`, ecc.) con tabella parti/estrusori/materiali.
+- Per aprire subito lo slicer sul PC locale: `python scripts/u1 open models/<nome>/part.3mf`.
+- Mappa testine: ricordare sempre che `T0` = Toolhead 1 / Estrusore 1 (mai `T1 = Toolhead 1`).

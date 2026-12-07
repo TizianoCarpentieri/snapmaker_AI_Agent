@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "id": "voron-24-300",
+  "name": "Voron 2.4 300 (Klipper)",
+  "vendor": "voron",
+  "kinematics": "corexy",
+  "bed_mm": [300.0, 300.0, 280.0],
+  "safe_bed_mm": [285.0, 285.0, 270.0],
+  "extruders": 1,
+  "tool_labels": [
+    {"tool": "T0", "display": "Estrusore 1", "klipper": "extruder"}
+  ],
+  "nozzle_mm": 0.4,
+  "min_wall_mm": 0.8,
+  "overhang_deg": 45.0,
+  "max_nozzle_temp": 300,
+  "max_bed_temp": 115,
+  "materials": ["PLA", "PETG", "ABS", "ASA", "TPU", "PA"],
+  "gcode_flavor": "klipper",
+  "required_start_macros": [],
+  "expected_printer_id_contains": "",
+  "slicer": {
+    "type": "orcaslicer",
+    "bin": "",
+    "machine_profile": "",
+    "process_profile": "",
+    "filament_profiles": []
+  },
+  "backend": {
+    "type": "moonraker-generic",
+    "host": "",
+    "port": 7125,
+    "api_key_env": "PRINTER_API_KEY",
+    "camera_snapshot_url": "",
+    "camera_max_age_seconds": 60
+  },
+  "autonomy_level": 0,
+  "docs": "printers/klipper_generic.md"
+}

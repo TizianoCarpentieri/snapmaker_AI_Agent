@@ -1,507 +1,180 @@
-# Agent Stampante U1 — base di conoscenza
+# Agent Stampante 3D — Base di Conoscenza Universale
 
-Questo file è la **fonte operativa** per gli LLM che lavorano su questo progetto.
-Va letto prima di generare geometria, codice, file macchina o consigli di stampa.
-In caso di dubbio, **non inventare**: consulta le fonti elencate sotto e, se resta ambiguità, **fermati e chiedi**.
+Questo file è la **fonte operativa universale** per qualsiasi LLM che lavora su questo progetto.
+Va letto prima di generare geometria, codice CAD, file slicer o comandi macchina.
+In caso di dubbio, **non inventare**: consulta la scheda hardware della stampante attiva (`printers/<id>.md`), il profilo attivo (`.u1/profile.json`) e le fonti ufficiali; se resta ambiguità, **fermati e chiedi**.
 
-Harness-agnostico: non ci sono skill per Grok/Claude/Cursor. Procedure in `skills/`, puntatore universale in `AGENTS.md`, strumenti in `python scripts/u1`.
-
-Questo file va aggiornato quando una fonte ufficiale cambia o quando un’iterazione rivela un vincolo nuovo. Segna la modifica in fondo.
+Harness-agnostico: nessuna cartella per-vendor (`.claude/`, `.cursor/`, `.grok/`). Puntatore universale in `AGENTS.md`, procedure in `skills/`, profili macchina in `printers/`, CLI deterministico in `python scripts/u1`.
 
 ---
 
-## 0. Missione
+## 0. Missione e Architettura Multi-Stampante
 
-Produrre **modelli 3D stampabili** sulla **Snapmaker U1** (FDM CoreXY, toolchanger a 4 testine indipendenti).
+Portare un utente — anche alla sua prima stampa 3D — da un'idea in linguaggio naturale a un **modello 3D parametrico, verificato e stampabile in sicurezza** su:
 
-Il risultato **di default** (senza API stampante) è:
+1. **Snapmaker U1** (supporto completo: 4 toolhead indipendenti `T0`–`T3`, `moonraker-u1`, `print_task_config`, `filament_detect`, Snapmaker Orca) → scheda: [`printers/snapmaker_u1.md`](printers/snapmaker_u1.md).
+2. **Qualsiasi stampante Klipper / Moonraker** (Voron, Creality K1/K2/Ender-3 V3, Elegoo Neptune 4, QIDI, Sovol, …) con discovery dinamico degli oggetti Klipper (`moonraker-generic`) → scheda: [`printers/klipper_generic.md`](printers/klipper_generic.md).
+3. **Qualsiasi stampante FDM in modalità Slicer-First** (Bambu Lab, Prusa, Marlin, Snapmaker Artisan/J1/A-series, ecc.) con `.3mf` standard conforme 3MF Core (colori `#RRGGBB` + `Metadata/model_settings.config`) e parametri DfAM personalizzati → scheda: [`printers/fdm_generic.md`](printers/fdm_generic.md).
 
-1. geometria parametrica (OpenSCAD `.scad` o build123d);
-2. mesh compilata (`.stl`);
-3. **un `.3mf` da aprire in Snapmaker Orca** + foglio `APRI_IN_ORCA.md`.
-
-Lo slice headless e Moonraker esistono ma sono **opt-in**. Se l’utente dice solo “voglio stampare X”, tu arrivi al `.3mf` e lo guidi a importarlo in Orca. Non parlare di IP, API o G-code a meno che lo chieda.
-
-**Non** è missione di questo agente scrivere G-code a mano, né far partire una stampa da solo.
+Tutti i vincoli numerici di macchina (volume piatto `bed_mm` / `safe_bed_mm`, ugello `nozzle_mm`, numero estrusori, T max ugello/letto, slicer, backend di rete, livello di autonomia) risiedono nel profilo locale **`.u1/profile.json`** e vengono letti automaticamente dal CLI (`u1 dfam`, `u1 assemble`, `u1 handoff`, `u1 open`, `u1 slice`, `u1 check-gcode`, `u1 printer`).
 
 ---
 
-## 1. Fonti di verità (ordine di priorità)
+## 1. Tre Livelli di Autonomia (Opt-in Progressivo)
 
-Usa sempre la fonte più alta disponibile. Se due fonti discordano, vince quella più in alto e segnala il conflitto.
+Il livello di autonomia è configurato in `.u1/profile.json` (`autonomy_level`) e **applicato direttamente dal codice Python** (non solo dal prompt):
 
-| Priorità | Fonte | Cosa copre |
-| --- | --- | --- |
-| 1 | Wiki ufficiale U1 | Hardware, firmware, slicing, troubleshooting, formati, limiti reali |
-| 2 | `Manual_Asset/Snapmaker_U1_Quick_Start_Guide_V1.2.0.md` | Unboxing, rete 2.4 GHz, prima stampa, Orca, firmware (testo ufficiale EN) |
-| 3 | Snapmaker Orca + profili macchina U1 | Start/end G-code, volumi stampabili effettivi, toolchange, layer height |
-| 4 | Firmware open source U1 | Klipper / Moonraker / Fluidd (macro `T0`–`T3`, API LAN) |
-| 5 | Questo file | Sintesi vincolante per gli LLM; **non** sostituisce la wiki |
-
-URL canonici:
-
-- Hub U1: https://wiki.snapmaker.com/en/snapmaker_u1
-- FAQ U1: https://wiki.snapmaker.com/en/FAQ/u1
-- Snapmaker Orca QSG (U1): https://wiki.snapmaker.com/en/snapmaker_orca/qsg
-- Download Orca: https://www.snapmaker.com/snapmaker-orca
-- Support / firmware: https://support.snapmaker.com
-- Klipper U1: https://github.com/Snapmaker/u1-klipper
-- Moonraker U1: https://github.com/Snapmaker/u1-moonraker
-- Fluidd U1: https://github.com/Snapmaker/u1-fluidd
-
-Cartella locale: `Manual_Asset/Snapmaker_U1_Quick_Start_Guide_V1.2.0.md`  
-(il PDF originale è stato sostituito da questa trascrizione per gli LLM)
-
-**Snapmaker Luban non è compatibile con la U1.** Non proporlo.
-
----
-
-## 2. Cos’è la Snapmaker U1
-
-- Stampante **FDM CoreXY** con **SnapSwap**: 4 toolhead indipendenti (cambio testina fisico, ~5 s).
-- Ogni colore/materiale ha **il proprio ugello**. Non è un sistema AMS/single-nozzle: il purge tra colori è minimo (serve comunque wipe tower / prime tower).
-- Volume nominale: **270 × 270 × 270 mm**.
-- Firmware: **Klipper + Moonraker + Fluidd** (fork Snapmaker, open source da marzo 2026). Hostname interno osservato: `lava`.
-- Slicer di riferimento: **Snapmaker Orca** (fork di OrcaSlicer). OrcaSlicer vanilla è accettato solo con profilo macchina **Snapmaker U1**.
-- Connettività: **Wi-Fi 2.4 GHz** e **USB flash drive**. L’app e Orca richiedono stessa rete in setup iniziale.
-- Interfacce di controllo: touchscreen 3.5", Snapmaker App, Snapmaker Orca (cloud o LAN), Fluidd via IP.
-
-Perché il toolchanger cambia il progetto:
-
-- fino a **4 filamenti per plate** (T0–T3);
-- multi-materiale vero (es. TPU + PETG) è possibile perché i melt chamber non si mescolano;
-- un `.3mf` multi-body con assegnazione per estrusore è il formato modello preferito;
-- G-code “generico” (Cura/Prusa/Bambu) **non** è eseguibile in sicurezza sulla U1.
-
----
-
-## 3. Specifiche vincolanti per la generazione
-
-Valori da trattare come **limiti di progetto**, non come marketing.
-
-### Meccanica e volume
-
-| Parametro | Valore | Nota operativa |
-| --- | --- | --- |
-| Tecnologia | FDM | Solo estrusione di filamento 1.75 mm |
-| Cinematica | CoreXY | Guide X in carbonio |
-| Volume nominale | 270 × 270 × 270 mm | Non usare tutto: lascia margine per prime tower e brim |
-| Area Orca effettiva | ~0.5–270.5 × 1–271 mm, Z 270.05 | Profilo `Snapmaker U1 (0.4 nozzle)` |
-| Velocità max toolhead | 500 mm/s | Non è un target di default |
-| Accelerazione max | 20 000 mm/s² | Limitata dal profilo slicer |
-| Offset toolhead | ≤ 0.04 mm (calibrazione fabbrica) | Misallineamento colori = problema calibrazione, non di mesh |
-| Tempo toolchange | ~5 s | Macro `T0`–`T3` |
-
-### Hotend, piatto, layer
-
-| Parametro | Valore |
-| --- | --- |
-| Toolhead di serie | 4 |
-| Ugello di serie | 0.4 mm, acciaio inox (disponibili 0.2 / 0.6 / 0.8 mm hardened) |
-| Flusso max hotend | 32 mm³/s (dato Snapmaker, ABS 280 °C) |
-| T max ugello | **300 °C** (superarla → errore 0003-0523-0000-0036) |
-| Filamento | **1.75 mm** |
-| Piatto | PEI magnetico (textured di serie; smooth PEI opzionale) |
-| T max letto | **100 °C** (smooth PEI < 105 °C; piastra carbon-fiber textured < 80 °C) |
-| Layer height 0.4 mm | min **0.08 mm**, max **0.32 mm** (Orca). Wiki FAQ: range tipico 0.08–0.24, default **0.20 mm** |
-| Profilo processo default | `0.20 Standard @Snapmaker U1 (0.4 nozzle)` |
-
-**Regola ugello:** il diametro nello slicer **deve** coincidere con quello impostato sul touchscreen (`Settings > Maintenance > Toolhead Info`). Altrimenti la stampa non parte.
-
-### Materiali
-
-Configurazione base (senza top cover): **PLA, PETG, TPU, PVA** (in alcune revisioni anche PCTG).
-
-Con top cover: PET, ABS, ASA, PA, PC.
-
-Con top cover + ugello hardened: PA-CF, PA-GF, altri compositi.
-
-RFID: i filamenti ufficiali Snapmaker vengono riconosciuti. I filamenti terzi si configurano a mano su touchscreen / Orca.
-
-Densità filamento **non può essere 0** (G-code “Unrecognized Gcode type”).
-
-### Rete e storage
-
-- Wi-Fi **solo 2.4 GHz**.
-- Aggiornamento firmware: OTA Wi-Fi o USB da https://support.snapmaker.com
-- Storage interno: eMMC (8 GB nelle specs 2025.09; alcune FAQ successive indicano 26 GB — non basare il progetto su un valore preciso).
-- Camera di camera integrata (live view / AI defect detection).
-- Fluidd: aprire `http://<IP-stampante>/` in browser.
-- Moonraker: tipicamente porta **7125**.
-
----
-
-## 4. Nomenclatura toolhead (critico)
-
-La numerazione umana **non** coincide col nome Klipper. Usare sempre **entrambe** le etichette.
-
-| Touchscreen / operatore | G-code / Orca | Oggetto Klipper | Canale |
+| Livello | Modalità | Cosa produce / esegue | Chi avvia la stampa |
 | --- | --- | --- | --- |
-| Toolhead 1 | **T0** | `extruder` | 0 |
-| Toolhead 2 | **T1** | `extruder1` | 1 |
-| Toolhead 3 | **T2** | `extruder2` | 2 |
-| Toolhead 4 | **T3** | `extruder3` | 3 |
+| **Livello 0** *(default rapido)* | **Slicer-First** | `.scad` → `.stl` → preview PNG → `dfam` → `part.3mf` (anche multicolore) + istruzioni + `u1 open` | L'utente clicca *Slice* e *Print* nello slicer |
+| **Livello 1** *(semi-auto)* | **Prepara e invia** | Tutto il Livello 0 + `u1 slice` validato + riepilogo umano (tempo/grammi/sicurezza) + `u1 printer upload` (`print=false`) | L'utente preme *Stampa* sul touchscreen / Fluidd |
+| **Livello 2** *(stampa guidata)* | **Safety Gate** | Tutto il Livello 1 + `u1 printer preflight` deterministico (G-code valido, stampante `standby`, filamento/ugello se esposti, eventuale foto camera fresca) + conferma esplicita su piatto libero (`AVVIA STAMPA` o `START PRINT`) | Il CLI invia `start` solo dopo tutti i gate superati |
 
-Installazione fisica (QSG):
-
-- Toolhead 1 (etichettata): latch **a sinistra**.
-- Toolhead 2/3/4: latch **a destra**.
-- Dopo il montaggio il marker rosso del latch **non deve essere visibile**.
-- Non muovere a mano lo swapper per pick/park.
-
-Macro Fluidd/Klipper per pick: `T0` `T1` `T2` `T3` (T0 prende Toolhead 1).
-
-Stato live da Moonraker: non fidarsi del solo oggetto `extruder` (può essere PARKED/freddo mentre stampa `extruder1`). Usare `toolhead.extruder` e interrogare tutti e quattro:
-
-```
-GET /printer/objects/query?print_stats&virtual_sdcard&toolhead&extruder&extruder1&extruder2&extruder3&heater_bed&print_task_config&filament_detect
-```
-
-`print_task_config` espone vendor/type/colore/esistenza per canale.
+- Se l'utente è a Livello 0, non sommergerlo con IP, API o Moonraker: consegnagli il `.3mf` pronto, ma alla fine puoi menzionare in una riga che, se vuole, può anche attivare stime di stampa o invio in Wi-Fi.
+- Il passaggio da Livello 0 → 1 → 2 avviene **solo su scelta esplicita dell'utente** (`u1 profile set --autonomy 1|2`).
 
 ---
 
-## 5. Formati file
+## 2. Discovery Iniziale e "Vestizione" (Prima Sessione)
 
-Due livelli distinti. Non confonderli.
+Procedura dettagliata: **`skills/configuring-printer/SKILL.md`**.
 
-### A. File di modello (ingresso slicer)
+Prima di progettare il primo pezzo, controlla se `.u1/profile.json` esiste con:
 
-| Estensione | Ruolo | Quando usarlo |
+```bash
+python scripts/u1 discover
+```
+
+Se `profile.configured` è `false`, proponi all'utente due vie (senza gergo tecnico):
+- **Modalità Rapida (1 risposta):** scegli un preset pronto (Snapmaker U1, Klipper generica, Bambu Lab, Prusa, Ender-3 V3, Voron o FDM generica 220³) e si parte subito.
+- **Modalità Guidata (3–4 domande brevi, una per volta):** modello stampante / dimensioni piatto, slicer già installato (proponendo quelli trovati da `u1 discover`), e se vuole fermarsi al file `.3mf` (Livello 0) o collegarla in rete (Livello 1/2).
+
+Salva con `python scripts/u1 init ...` (e `--auto-flatten` se lo slicer supporta CLI).
+
+---
+
+## 3. Formati File e Pipeline Obbligatoria
+
+Due livelli distinti — non confonderli mai:
+- **Modello (generato dall'LLM via codice parametrico):** `.scad` (OpenSCAD default) o `.py` (build123d/CadQuery su Python 3.11–3.12) → compilato in `.stl` → impacchettato in **`.3mf`** (con colori `#RRGGBB` e `Metadata/model_settings.config`).
+- **Macchina (prodotto solo dallo slicer con profili flattened):** `.gcode` / `.gcode.3mf`, sempre validato da `u1 check-gcode`.
+
+**Un LLM non deve mai scrivere `.gcode` a mano né inventare vertici STL come testo.**
+
+```text
+Richiesta utente
+    │  (se manca .u1/profile.json → configuring-printer: discover + init)
+    │  (allineamento semplice: funzione, foto/link, mm, colori, materiale)
+    ▼
+LLM → codice parametrico (models/<nome>/part.scad o part.py)
+    ▼
+u1 compile       → .stl                  (inner loop su stderr, max 3 tentativi)
+u1 preview       → PNG iso/top/front/right (controllo visivo)
+u1 dfam          → watertight, piatto, sbalzi, pareti minime deterministiche
+    │  outer loop: se fallisce o forma errata, modifica il sorgente (max 3)
+    ▼
+u1 handoff       → part.3mf + card personalizzata per lo slicer attivo (+ .stl backup)
+    │
+    ├─ Livello 0 → u1 open part.3mf (oppure consegna file + guida semplice)
+    ├─ Livello 1 → u1 slice (auto-check G-code + riepilogo umano) → u1 printer upload (print=false)
+    └─ Livello 2 → u1 printer preflight → conferma umana "AVVIA STAMPA" / "START PRINT" → u1 printer start
+```
+
+---
+
+## 4. Regole DfAM Universali (scalate sul profilo attivo)
+
+Usa i valori del profilo attivo (`nozzle_mm`, `bed_mm`, `safe_bed_mm`, `extruders`). Default tipici per ugello **0.4 mm** (se `nozzle_mm` cambia, scala proporzionalmente):
+
+| Feature | Regola | Esempio a ugello 0.4 mm |
 | --- | --- | --- |
-| **`.3mf`** | Preferito | Multi-body, colori, materiali, assegnazione T0–T3 |
-| **`.stl`** | Mesh triangolare | Un materiale / un corpo. Va bene come export intermedio |
-| **`.step` / `.stp`** | CAD B-rep | Tolleranze, fori, accoppiamenti |
-| **`.obj` / `.amf`** | Mesh / legacy | Supportati da Snapmaker Orca, secondari |
-
-Snapmaker Orca importa: `.3mf`, `.stl`, `.stp`, `.step`, `.amf`, `.obj`.
-
-**3MF esterni (Bambu / Prusa / MakerWorld):** spesso non slicano sulla U1. Convertire con [U1 Converter](https://u1convert.com/#) (wiki: *U1 3MF Converter User Guide*). Max **4 filamenti per plate** nel flusso standard.
-
-### B. File macchina (quello che la U1 esegue)
-
-- **`.gcode`** (a volte `.gco` / `.g`).
-- Deve essere prodotto da **Snapmaker Orca** (o OrcaSlicer + profilo `Snapmaker U1`).
-- Start G-code ufficiale chiama macro Snapmaker, non un `G28` nudo: `PRINT_START`, `DEFECT_DETECTION_*`, `SM_PRINT_AUTO_FEED`, `SM_PRINT_FLOW_CALIBRATE`, `SM_PRINT_CHECK_SWITCH_EXTRUDER`, `DETECT_BED_PLATE`, `BED_MESH_CALIBRATE`, `T{n}`, `PRINT_END`.
-- Toolchange ufficiale: `M109 T{n}` + `T{n}` + `SM_PRINT_PREEXTRUDE_FILAMENT INDEX={n}`.
-- Flavor: **Klipper**. Pause: `M600` nel profilo U1 0.4.
-
-**Un LLM non deve emettere `.gcode` come output primario.** Un G-code sbagliato può:
-
-- superare 300 °C o i limiti di corsa (errori 0003-0523 / 0003-0529 / XY travel limit);
-- schiantare l’ugello sul piatto;
-- mappare T0–T3 sulla testina sbagliata;
-- produrre `G1 X-nan Y-nan` se si usano >4 filamenti.
-
-### C. File di generazione (quello che l’LLM *deve* scrivere)
-
-| Formato | Motore | Export |
-| --- | --- | --- |
-| `.scad` | OpenSCAD CLI | `openscad -o out.stl in.scad` (o `.3mf` se disponibile) |
-| Python CadQuery / build123d | Interprete Python locale | `.step` + `.stl` / `.3mf` |
-| (opzionale) Blender Python headless | Solo forme organiche | `blender --background --python script.py` |
+| Inviluppo | ≤ `safe_bed_mm` di default (`--allow-full-bed` solo su richiesta esplicita) | U1: 250³ safe / 270³ max |
+| Parete sottile | ≥ **2 × `nozzle_mm`** (2 perimetri) | ≥ **0.8 mm** |
+| Dettaglio in XY | ≥ 1–2 × `nozzle_mm` | ≥ 0.4–0.8 mm |
+| Pavimento / tetto | ≥ 4 layer (≥ 0.8 mm a layer 0.20) | ≥ 0.8 mm |
+| Foro passante libero | nominale + 0.3 mm | Vite M4 → Ø 4.3–4.4 mm |
+| Parete attorno a vite / inserto | ≥ 3 × `nozzle_mm` | ≥ 1.2 mm |
+| Sbalzi senza supporti | ≤ `overhang_deg` (default **45°**) | Riorienta, aggiungi smussi o prevedi supporti |
+| Appoggio sul piatto | Faccia piatta ampia (`bed_contact_area_mm2 ≥ 16 mm²`) | Mai "sfera appoggiata su un punto" |
+| Snap-fit / incastri | Gioco 0.2–0.3 mm, raccordi interni | Evita spigoli vivi sollecitati |
+| Testo in rilievo | Altezza ≥ 6 mm, tratto ≥ 2 × `nozzle_mm` | Tratto ≥ 0.8 mm |
+| Multi-colore / multi-materiale | Un corpo per slot, max `profile.extruders` filamenti distinti per plate | U1: max 4 (`T0`–`T3`) |
 
 ---
 
-## 6. Pipeline obbligatoria
+## 5. Sicurezza e Fail-Closed (Non Negoziabile)
 
-Procedure: `skills/u1-pipeline/SKILL.md`. Tool: `python scripts/u1 <comando>` (JSON su stdout).
+### Vietato sempre
 
-```
-Prompt utente
-    │  (allineamento: funzione, quote, materiale, T0–T3, orientamento)
-    ▼
-LLM  →  codice parametrico (OpenSCAD o CadQuery)
-    │  vincoli DfAM U1 applicati nel codice, non “a occhio”
-    ▼
-u1 compile     →  .stl
-    │  inner loop: stderr/traceback, max 3 tentativi
-    ▼
-u1 preview     →  PNG iso/top/front/right  (vision)
-u1 dfam        →  manifold, bbox, sbalzi, pareti
-    │  outer loop: se fallisce, si modifica il sorgente
-    ▼
-u1 assemble    →  .3mf multi-body T0–T3  (se serve)
-    ▼
-Snapmaker Orca  (GUI = default; CLI = Metodo B opt-in)
-    │  → .gcode  (flavor klipper, PRINT_START, T0–T3)
-    ▼
-Consegna all’utente:
-    • apri in Snapmaker Orca     (default, più sicuro)
-    • oppure u1 printer upload   (print=false)
-    • start stampa SOLO dopo conferma umana (frase START PRINT)
-```
-
-Fasi successive (slicing automatico, upload, start) sono **opt-in** e richiedono gate. La fase compile → preview → dfam è il cuore del plugin.
-
-Ambiente non verificato in sessione → `python scripts/u1 doctor` (`skills/checking-environment`). Replica da clone: `bash scripts/bootstrap.sh`. Dettagli: `docs/REQUIREMENTS.md`.
-
-### Perché non generare STL/G-code token-per-token
-
-- Una mesh scritta come lista di vertici dall’LLM non è watertight, ha non-manifold e quote distorte.
-- Il G-code U1 dipende da macro firmware (`PRINT_START`, `SM_PRINT_*`, defect detection, bed mesh). Un LLM che “imita” G-code Klipper generico **non** è U1-safe.
-- Coordinate Z errate o travel oltre il piatto sono rischi fisici, non solo estetici.
-
----
-
-## 7. Design for Additive Manufacturing (U1 / FDM 0.4 mm)
-
-Applica questi default se l’utente non specifica altrimenti. Dichiarali nel riepilogo prima di generare.
-
-### Inviluppo
-
-- Bounding box ≤ **250 × 250 × 250 mm** se il pezzo è singolo e potrebbe servire prime tower / brim. 270³ solo se l’utente chiede esplicitamente il massimo e accetta il rischio di “XY movement exceeded travel limit”.
-- Orienta la faccia più grande sul piatto. Evita sbalzi > 45° senza supporti.
-- Fornisci un piano di stampa piatto (no “sfera appoggiata su un punto”).
-
-### Quote minime (ugello 0.4 mm)
-
-| Feature | Minimo consigliato | Note |
-| --- | --- | --- |
-| Parete sottile | 0.8 mm (2 perimetri) | 0.4 mm = 1 linea, fragile |
-| Dettaglio in XY | ≥ 0.4–0.8 mm | Sotto 0.4 mm sparisce |
-| Foro libero (passante) | nominale + 0.3 mm | Es. M4 → Ø 4.3–4.4 mm |
-| Foro per inserto/vite autofilettante | secondo vite, con parete ≥ 1.2 mm intorno | |
-| Spessore pavimento/tetto | ≥ 0.8 mm (4 layer da 0.2) | |
-| Canale / tunnel orizzontale | diametro ≥ 2 mm o stampa verticale | |
-| Testo in rilievo | altezza lettera ≥ 6 mm, spessore tratto ≥ 0.8 mm | |
-| Snap-fit / clip | gioco 0.2–0.3 mm, raccordi, niente spigoli vivi interni | |
-| Ingranaggi | modulo ≥ 1 mm, gioco 0.2 mm | meglio CadQuery che OpenSCAD naive |
-
-### Supporti e toolchanger
-
-- Sbalzi > 45° o bridge lunghi: prevedi supporti. Con 4 testine si può stampare il supporto in **materiale diverso** (es. modello TPU su T0–T2, supporto PLA/PETG su T3, Z-gap 0).
-- Abilita **Z hop** (profilo U1: 0.4 mm, Auto Lift) per ridurre collisioni ugello-modello in toolchange.
-- Prime tower / wipe tower: **dentro il piatto**. Una tower fuori area è causa documentata di “X/Y movement exceeded travel limit”.
-- Max **4** filamenti per plate. Se l’utente ne chiede di più: riduci, mappa, o proponi più plate.
-
-### Multi-colore / multi-materiale
-
-- Un corpo per materiale/colore, uniti in `.3mf`, assegnati a T0–T3.
-- Alternative: painting in Orca (Circle/Sphere/Triangle/Height Range/Fill).
-- Non promettere transizioni “infinite”: 4 ugelli, 4 slot.
-- Full Spectrum (Orca ≥ 2.3.3, firmware aggiornato) è un flusso avanzato con PLA traslucidi CMYK: **non** è il default.
-
-### Qualità mesh in export
-
-- Manifold, watertight, normali outward.
-- Niente superfici interne, niente buchi, niente solidi a spessore zero.
-- STL in millimetri. Mai pollici “per sbaglio”.
-- Dopo la compilazione, verifica bounding box e (se possibile) volume > 0.
-
----
-
-## 8. Sicurezza e fail-closed
-
-Regole non negoziabili per qualsiasi LLM su questo repo.
-
-### Vietato
-
-1. Generare `.gcode` / `.gco` a mano o “di ispirazione”.
+1. Scrivere `.gcode` / `.gco` a mano o "di ispirazione".
 2. Inventare vertici STL come testo.
-3. Mandare comandi di moto, riscaldamento, toolchange o `print=true` alla stampante senza **conferma esplicita** dell’operatore.
-4. Superare 300 °C ugello o 100 °C letto nei preset consigliati.
-5. Usare >4 estrusori su un plate.
-6. Istruire a muovere assi prima di homing (`Tap Home first` è un errore documentato).
-7. Consigliare Luban, Cura o profili Bambu “così come sono”.
-8. Assumere che T1 = Toolhead 1.
+3. Inviare `print=true` durante l'upload (`u1 printer upload` rifiuta sempre `print=true`).
+4. Inviare comandi di movimento, riscaldamento, toolchange, avvio o annullamento stampa senza conferma esplicita dell'operatore.
+5. Superare `profile.max_nozzle_temp` o `profile.max_bed_temp` o `profile.extruders`.
+6. Usare profili CLI con `"inherits"` non appiattiti (`u1 slice` li blocca; usare `u1 profiles sync`).
+7. Assumere `T1 = Toolhead 1` su sistemi multi-estrusore (`T0` = Toolhead 1 / Estrusore 1 = `extruder`).
+8. Ignorare errori di `u1 check-gcode` (temperature fuori limite, `X-nan`, densità filamento 0, macro start mancanti) o di `u1 printer preflight`.
 
-### Obbligatorio prima di ogni pezzo
+### Regole di avvio stampa (Livello 2)
 
-Allinearsi con domande (vedi §11). Minimo da chiudere:
+Il comando `u1 printer start <file> --confirm "AVVIA STAMPA"` (accetta anche `"START PRINT"`) **rifiuta via codice** l'avvio se:
+- `autonomy_level < 2`;
+- la frase di conferma non è esatta (un "ok" o "vai" non basta);
+- `preflight` fallisce su qualunque gate hard (stampante non in `standby`/idle, file remoto assente, G-code non valido, filamento/ugello incoerenti quando esposti dal firmware).
 
-- funzione del pezzo;
-- quote critiche (fori, spessori, angoli);
-- materiale e, se multi-materiale, mappa T0–T3;
-- orientamento / faccia sul piatto;
-- se serve solo modello, anche slicing, o anche invio macchina.
-
-### Se si arriva a Moonraker
-
-Pattern provato in campo (upload-only):
-
-```
-POST /server/files/upload
-  root=gcodes
-  print=false
-  file=<gcode prodotto da Orca profilo U1>
-```
-
-Poi verificare `print_started: false`, `virtual_sdcard.is_active = false`, target heater a 0.
-
-Start stampa: solo dopo
-
-1. metadata G-code coerenti (`printer_settings_id = Snapmaker U1 (0.4 nozzle)`, `filament_type`, first `Tn`, `filament_used_mm`);
-2. `print_task_config` allineato a T0–T3;
-3. letto libero confermato dall’operatore (foto camera se disponibile **e fresca**; altrimenti conferma testuale);
-4. frase di start esplicita, non un “ok” generico.
-
-Porte LAN osservate: **80** Fluidd, **7125** Moonraker. Root `gcodes` → `/userdata/gcodes`.
-
-Orca in LAN: Settings > LAN Mode sulla stampante; bind via IP. Porte documentate da Snapmaker: HTTP 80/443/8080, MQTT 1884 (LAN), MQTTS 8883, Bonjour 5353/UDP.
+La conferma che **il piatto è fisicamente libero** richiede sempre verifica umana esplicita (eventuale foto camera fresca via `u1 printer snapshot` è un ausilio, mai un sostituto del via libera umano).
 
 ---
 
-## 9. Criticità reali (wiki + profili) che il progetto deve assorbire
+## 6. Come Parlare con l'Utente (Obbligatorio)
 
-Questi non sono edge case: sono failure mode già documentati. Il plugin/agente deve evitarli o avvisare.
+L'utente potrebbe non essere un maker esperto. Parla chiaro, frasi corte, **una domanda alla volta**. Evita gergo tecnico (niente "manifold", "Moonraker", "Klipper", "G-code", "inherits") finché non serve davvero.
 
-| Criticità | Perché conta | Cosa fare |
+### Discovery del pezzo (prima di scrivere CAD)
+
+1. **A cosa serve?** Una frase semplice.
+2. **Hai una foto, uno screenshot o un link** di riferimento? Se no, procedi a parole.
+3. **Misure in millimetri?** Se non le sa, proponi un default concreto e chiedi conferma ("Propongo 80 × 40 × 12 mm, va bene?").
+4. **Uno o più colori/materiali?** Default 1 materiale su `T0` (se `profile.extruders > 1`, indica il massimo).
+5. **Materiale?** Default **PLA** (avvisa se TPU/ABS richiedono attenzioni extra).
+
+Riassumi il pezzo in **3 bullet** e attendi un "sì" prima di generare. Dopo `preview` + `dfam`, mostra almeno l'immagine isometrica e chiedi **"Ti sembra giusto? Manca qualcosa?"** prima di chiudere con `u1 handoff` (e eventuale Livello 1/2).
+
+### Output minimo di un pezzo riuscito
+
+```text
+models/<nome>/part.scad            # sorgente parametrico (o part.py)
+models/<nome>/part.stl             # mesh compilata (o STL per corpo)
+models/<nome>/preview/*.png        # anteprime verificate con vision
+models/<nome>/part.3mf             # file pronto per lo slicer
+models/<nome>/APRI_IN_*.md         # guida passo-passo personalizzata
+models/<nome>/README.md            # quote, materiale, note
+```
+
+---
+
+## 7. Mappa Architetturale del Repository
+
+| Componente | Percorso | Ruolo |
 | --- | --- | --- |
-| G-code non-Orca / temperatura anomala | Errore 0003-0523-0000-0006 / 0036 | Solo slicer ufficiale, T ≤ 300 °C |
-| >4 filamenti o mapping errato | `G1 X-nan Y-nan` (0003-0529-0000-0014); slicing fail | Clamp a 4; merge colori in eccesso |
-| Prime tower fuori piatto | “XY movement exceeded travel limit” | Tower dentro area; pezzi grandi → ridurre o ruotare |
-| 3MF di altri ecosistemi | Non slicabile / colori sbagliati | U1 Converter; non “apri e spera” |
-| Densità filamento = 0 | “Unrecognized Gcode type” | Density > 0 (PLA RFID tipico 1.24 g/cm³) |
-| Diametro ugello slicer ≠ stampante | Job rifiutato | Sync nozzle da Orca / touchscreen |
-| Collisioni ugello-modello in toolchange | Layer shift | Z hop on; no warp; wipe tower |
-| Coordinate pick/park toolhead | Swap fallito, layer shift | Firmware ≥ 0.9.4; calibrazione attach/detach |
-| CLI Orca con profili “ereditati” | `filament_type` diventa PLA, layer 0.2 al posto di 0.16 | Profili **flattened**; validare header G-code |
-| `print=true` all’upload | La macchina parte | Default `print=false` |
-| Camera `monitor.jpg` stantia | Falso “letto libero” | Usare solo snapshot fresco |
-| `extruder` vs tool attivo | Status “ugello freddo” mentre stampa T1 | Leggere `toolhead.extruder` |
-| Lingua DE/FR su Orca vecchio | Virgola al posto del punto nei decimali | Snapmaker Orca ≥ 2.1.2 |
-| Orca ≤ 2.1.1 | Bug connessione U1 | Aggiornare Orca |
-| TPU | Stringing, retrazione, flow basso | Profili TPU; retrazione lenta; eventuale supporto in PLA/PETG su T3 |
-| Piatto smooth vs textured | Z-offset e T letto diversi | Firmware ≥ 1.3.0 riconosce il tipo dal file; Orca ≥ 2.3.1 |
-
-Slicing headless: Orca CLI esiste (`--load-settings`, `--load-filaments`, `--slice 0`, `--orient`, `--arrange`). È la via avanzata. La via semplice e corretta al giorno 1 è: **genera modello → apri in Snapmaker Orca**.
+| Puntatore harness | `AGENTS.md` | Contratto universale per qualsiasi LLM |
+| Conoscenza universale | `agent.md` | Regole DfAM, dialogo, livelli 0/1/2, safety |
+| Schede & preset stampanti | `printers/*.json`, `printers/*.md` | Snapmaker U1, Klipper generica, FDM generica, Bambu, Prusa, Ender-3 V3, Voron |
+| Profilo utente locale | `.u1/profile.json` *(gitignored)* | Configurazione attiva della stampante dell'utente |
+| Procedure | `skills/<nome>/SKILL.md` | 9 skill universali (`configuring-printer`, `u1-pipeline`, …) |
+| CLI deterministico | `python scripts/u1` → `src/u1tools/` | `doctor`, `discover`, `init`, `profile`, `profiles`, `compile`, `preview`, `dfam`, `assemble`, `handoff`, `open`, `slice`, `check-gcode`, `printer` |
+| Backend di rete | `src/u1tools/backends/` | `none`, `moonraker-generic`, `moonraker-u1` |
+| Bootstrap | `scripts/bootstrap.ps1` / `.sh` / `.py` | Installazione 1-comando via `uv` (Python 3.12 + OpenSCAD + rilevamento slicer) |
 
 ---
 
-## 10. Come consultare la wiki (obbligo, non cortesia)
-
-Per **ogni** dubbio su hardware, errore, materiale, G-code, calibrazione o limite:
-
-1. Parti da https://wiki.snapmaker.com/en/snapmaker_u1
-2. Cerca anche in:
-   - `snapmaker_u1/troubleshooting/`
-   - `snapmaker_u1/printing_guides/`
-   - `snapmaker_orca/`
-   - `FAQ/u1`
-3. Se c’è un **codice errore** a 4 blocchi (`0003-0523-0000-0006`), usalo come query: esiste una tabella `u1_error_codes`.
-4. Confronta con `Manual_Asset/Snapmaker_U1_Quick_Start_Guide_V1.2.0.md` per setup/rete/prima stampa.
-5. Se la wiki e questo file divergono, **aggiorna questo file** dopo aver citato la pagina.
-
-Pagine ad alto valore per questo progetto:
-
-- Orca QSG U1 — formati, slice, upload, LAN/cloud, painting
-- Multi-Color Printing Guide
-- Build Plate Guide
-- Hot End replacement and configuration
-- 3MF Converter
-- Known issues and quick fixes
-- XY movement exceeded travel limit
-- Unrecognized Gcode Type
-- Toolhead pick & park coordinates
-- Firmware / Orca release notes (tenere Orca e firmware accoppiati)
-
----
-
-## 11. Come parlare con l’utente (obbligatorio)
-
-L’utente **non** è un maker esperto. Parla come a qualcuno che ha appena scartato la stampante. Frasi corte. Una domanda alla volta. Niente gergo (niente “manifold”, “toolchanger”, “Moonraker”, “G-code”) finché non serve.
-
-Skill da seguire: `skills/u1-pipeline/SKILL.md`.
-
-### 11.1 Discovery — prima di scrivere un millimetro di CAD
-
-Se la richiesta è vaga (“fammi un supporto”, “una scatola”, “quella staffa del video”):
-
-1. **A cosa serve?** Una frase. (es. “tiene il telefono sul tavolo”, “copre un foro nel muro”.)
-2. **Hai una foto, uno screenshot o un link** di qualcosa di simile? Se sì, usali come riferimento visivo. Se no, procedi a parole.
-3. **Hai le misure in millimetri?** Se no, proponi **un default esplicito** e chiedi conferma:
-   - “Propongo 80 × 40 × 12 mm, dimmi se è troppo grande.”
-   - Fori: “Vite M4 → foro 4,3 mm. Va bene?”
-4. **Un colore o più?** Default: un materiale, testina 1 (`T0`). Se vuole colori: massimo **4**. Chiedi quali.
-5. **Materiale?** Default **PLA**. Se dice “gomma/flessibile” → TPU e avvisa che è più delicato.
-
-Ripeti in 3 bullet cosa stamperete **prima** di generare. Aspetta un “sì” o una correzione.
-
-Non fare 12 domande. Non bloccare per sempre: un default dichiarato batte il silenzio.
-
-### 11.2 Generazione e controllo visivo
-
-1. Ambiente: se non hai già fatto `python scripts/u1 doctor` in questa sessione, fallo.
-2. Scrivi il parametrico in `models/<nome>/part.scad` (o `.py`).
-3. Compila: `python scripts/u1 compile models/<nome>/part.scad -o models/<nome>/part.stl`
-4. Preview: `python scripts/u1 preview models/<nome>/part.stl -d models/<nome>/preview`
-5. DfAM: `python scripts/u1 dfam models/<nome>/part.stl`
-6. Mostra all’utente le PNG (almeno l’isometrica). Chiedi: **“Ti sembra giusto? manca qualcosa?”**
-7. Solo dopo il via: `python scripts/u1 handoff models/<nome>/part.stl -d models/<nome> --tool T0 --material PLA`
-
-Se compile/dfam fallisce: sistema **tu** il sorgente (max 3 tentativi), non chiedere all’utente di “sistemare la sintassi”.
-
-### 11.3 Consegna — il file per Orca
-
-L’artefatto da portare alla stampante è:
-
-```
-models/<nome>/part.3mf          ← APRI QUESTO in Snapmaker Orca
-models/<nome>/APRI_IN_ORCA.md   ← istruzioni passo-passo
-models/<nome>/part.stl          ← piano B se il 3MF non importa
-```
-
-Poi spiega **solo questo**, in ordine:
-
-1. Copia `part.3mf` sul computer accanto alla stampante (USB, AirDrop, cartella cloud).
-2. Apri **Snapmaker Orca** (non Cura, non Luban, non Bambu).
-3. File → Import, scegli `part.3mf`.
-4. Stampante: **Snapmaker U1**, ugello 0.4 mm.
-5. Controlla che il pezzo stia col lato piatto sul piatto.
-6. Slice Plate → Upload and Print, oppure esporta G-code su USB.
-
-Non menzionare API, IP, Moonraker, Fluidd, `.env`. Quello è un altro flusso.
-
-### 11.4 Output di una iterazione riuscita
-
-```
-models/<nome>/part.scad
-models/<nome>/part.stl
-models/<nome>/preview/*.png
-models/<nome>/part.3mf
-models/<nome>/APRI_IN_ORCA.md
-models/<nome>/README.md          # quote, materiale, T0–T3, cosa NON hai fatto
-```
-
-Niente `.gcode` qui a meno che l’utente abbia chiesto esplicitamente lo slice.
-
----
-
-## 12. Architettura di progetto
-
-Target: knowledge base + skill universali + CLI deterministico. L’IDE (VS Code, Cursor, Grok, …) è un ospite, non un vendor da specializzare.
-
-| Pezzo | Dove | Ruolo |
-| --- | --- | --- |
-| Conoscenza U1 | `agent.md` (questo file) | Numeri, T0–T3, safety, DfAM |
-| Puntatore harness | `AGENTS.md` | 4 righe che qualsiasi agente carica |
-| Procedure | `skills/<nome>/SKILL.md` | Come chiudere i loop |
-| Tool | `python scripts/u1` → `src/u1tools/` | compile, preview, dfam, assemble, slice, printer |
-| Replica env | `scripts/bootstrap.py` (`.sh` / `.ps1`), `docs/REQUIREMENTS.md` | venv 3.12 + OpenSCAD + Orca |
-| Quick Start | `Manual_Asset/*.md` | Unboxing / rete / prima stampa |
-
-Skill (unica cartella, nessun `.claude/` / `.cursor/` / `.grok/`):
-
-1. `checking-environment` — doctor / bootstrap
-2. `u1-pipeline` — orchestra inner/outer loop
-3. `compiling-cad` — sandbox OpenSCAD/Python, self-heal su stderr
-4. `inspecting-geometry` — PNG multimodali
-5. `validating-dfam` — manifold, piatto, sbalzi, pareti
-6. `assembling-3mf` — multipart T0–T3
-7. `slicing-orca` — Orca CLI, opt-in
-8. `controlling-u1` — Moonraker, upload `print=false`, start gated
-
-MCP di terze parti (openscad-mcp, agentcad, klipper-mcp) è facoltativo: se manca, si usa il CLI. Non reimplementare Klipper: l’agente parla a Moonraker.
-
----
-
-## 13. Registro aggiornamenti di questo file
+## 8. Registro Aggiornamenti
 
 | Data | Cosa è cambiato | Fonte |
 | --- | --- | --- |
-| 2026-09-02 | Prima stesura robusta: specs, formati, T0–T3, pipeline code-to-CAD, safety, criticità wiki | wiki.snapmaker.com/en/snapmaker_u1, FAQ/u1, Orca QSG, QSG PDF V1.2.0, specs Ver. 2025.09, profili OrcaSlicer `Snapmaker U1 (0.4 nozzle)`, repo Snapmaker u1-klipper / u1-moonraker |
-| 2026-09-02 | Skill universali in `skills/`, CLI `u1`, requirements/bootstrap, QSG PDF → Markdown, pipeline allineata ai tool | Agent Skills spec, Orca CLI 2.3/2.4 (`--slice 0`), OpenSCAD CLI, Moonraker upload `print=false`, ricerca agentcad / cad-khana / openscad-mcp / snapmaker-u1-toolkit |
-| 2026-09-02 | Default = 3MF da aprire in Orca (`u1 handoff`). Interview per utenti non esperti. Bootstrap Mac+Windows | Snapmaker Orca QSG formati `.3mf`; install locale `~/Applications` / `%LOCALAPPDATA%` |
+| 2026-09-02 | Prima stesura robusta: specs, formati, T0–T3, pipeline code-to-CAD, safety, criticità wiki | wiki.snapmaker.com/en/snapmaker_u1, FAQ/u1, Orca QSG, QSG PDF V1.2.0, profili `Snapmaker U1`, repo Snapmaker u1-klipper / u1-moonraker |
+| 2026-09-02 | Skill universali in `skills/`, CLI `u1`, requirements/bootstrap, QSG PDF → Markdown, pipeline allineata ai tool | Agent Skills spec, Orca CLI 2.3/2.4 (`--slice 0`), OpenSCAD CLI, Moonraker upload `print=false` |
+| 2026-09-02 | Default = 3MF da aprire in Orca (`u1 handoff`). Interview per utenti non esperti. Bootstrap Mac+Windows | Snapmaker Orca QSG formati `.3mf` |
+| 2026-12-07 | Evoluzione a toolchain universale multi-stampante: profili in `printers/` + `.u1/profile.json`, `u1 discover`/`u1 init`, auto-flattener profili slicer (`u1 profiles`), `u1 check-gcode`, backend modulari (`none`, `moonraker-generic` con discovery dinamico Klipper, `moonraker-u1`), livelli di autonomia 0/1/2 con Safety Gate deterministico (`preflight`, `AVVIA STAMPA` / `START PRINT`), fix 9 bug audit (B1–B9). Specifiche U1 spostate in `printers/snapmaker_u1.md` | Audit completo repository + scelte architetturali Fase 1 |
 
 Quando aggiorni: aggiungi una riga, non riscrivere la storia.

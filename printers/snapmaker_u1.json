@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "snapmaker-u1",
+  "name": "Snapmaker U1",
+  "vendor": "snapmaker",
+  "kinematics": "corexy-toolchanger",
+  "bed_mm": [270.0, 270.0, 270.0],
+  "safe_bed_mm": [250.0, 250.0, 250.0],
+  "extruders": 4,
+  "tool_labels": [
+    {"tool": "T0", "display": "Toolhead 1", "klipper": "extruder"},
+    {"tool": "T1", "display": "Toolhead 2", "klipper": "extruder1"},
+    {"tool": "T2", "display": "Toolhead 3", "klipper": "extruder2"},
+    {"tool": "T3", "display": "Toolhead 4", "klipper": "extruder3"}
+  ],
+  "nozzle_mm": 0.4,
+  "min_wall_mm": 0.8,
+  "overhang_deg": 45.0,
+  "max_nozzle_temp": 300,
+  "max_bed_temp": 100,
+  "materials": ["PLA", "PETG", "TPU", "PVA"],
+  "gcode_flavor": "klipper",
+  "required_start_macros": ["PRINT_START"],
+  "expected_printer_id_contains": "Snapmaker U1",
+  "slicer": {
+    "type": "snapmaker-orca",
+    "bin": "",
+    "machine_profile": "",
+    "process_profile": "",
+    "filament_profiles": []
+  },
+  "backend": {
+    "type": "moonraker-u1",
+    "host": "",
+    "port": 7125,
+    "api_key_env": "SNAPMAKER_U1_API_KEY",
+    "camera_snapshot_url": "",
+    "camera_max_age_seconds": 60
+  },
+  "autonomy_level": 0,
+  "docs": "printers/snapmaker_u1.md"
+}

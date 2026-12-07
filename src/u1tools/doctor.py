@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import json
 import os
 import platform
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 from u1tools import __version__
 from u1tools.iojson import emit
-from u1tools.paths import load_dotenv, repo_root, which_openscad, which_orca
+from u1tools.paths import detect_slicers, load_dotenv, repo_root, which_openscad, which_orca, which_slicer
+from u1tools.profile import load_profile
 
 REQUIRED_SKILLS = (
     "u1-pipeline",
@@ -20,9 +23,10 @@ REQUIRED_SKILLS = (
     "slicing-orca",
     "controlling-u1",
     "checking-environment",
+    "configuring-printer",
 )
 
-CORE_IMPORTS = ("numpy", "trimesh", "PIL", "lxml", "requests", "scipy")
+CORE_IMPORTS = ("numpy", "trimesh", "PIL", "lxml", "requests", "scipy", "rtree")
 
 
 def _run(cmd: list[str], timeout: float = 8) -> tuple[int, str, str]:
@@ -51,16 +55,81 @@ def _skill_status(root: Path) -> dict[str, bool]:
     return {name: (base / name / "SKILL.md").is_file() for name in REQUIRED_SKILLS}
 
 
-def collect() -> dict:
-    root = repo_root()
+def _bootstrap_cmd_hint() -> str:
+    if os.name == "nt":
+        return r"powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1"
+    return "bash scripts/bootstrap.sh"
+
+
+def _openscad_install_hint() -> str:
+    if os.name == "nt":
+        return r"Run `powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1` or install OpenSCAD and set OPENSCAD_PATH"
+    if sys.platform == "darwin":
+        return "Run `bash scripts/bootstrap.sh` (or `brew install --cask openscad`) or set OPENSCAD_PATH"
+    return "Install OpenSCAD via your package manager (e.g. `sudo apt install openscad`) or set OPENSCAD_PATH"
+
+
+def _is_flattened_json(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return isinstance(data, dict) and "inherits" not in data
+    except Exception:
+        return False
+
+
+def _flattened_profiles_status(root: Path, profile) -> dict[str, Any]:
+    machine = profile.slicer.get("machine_profile") or os.environ.get("U1_ORCA_MACHINE", "").strip()
+    process = profile.slicer.get("process_profile") or os.environ.get("U1_ORCA_PROCESS", "").strip()
+    filaments = list(profile.slicer.get("filament_profiles") or [])
+    env_fil = os.environ.get("U1_ORCA_FILAMENT", "").strip()
+    if not filaments and env_fil:
+        filaments = [env_fil]
+
+    machine_ok = bool(machine) and _is_flattened_json(Path(machine))
+    process_ok = bool(process) and _is_flattened_json(Path(process))
+    filaments_ok = bool(filaments) and all(_is_flattened_json(Path(f)) for f in filaments)
+
+    local_dir = root / "profiles" / "local"
+    local_files = sorted(str(p) for p in local_dir.rglob("*.json")) if local_dir.is_dir() else []
+
+    ready = machine_ok and process_ok and filaments_ok
+    return {
+        "ready": ready,
+        "machine": machine or None,
+        "machine_ok": machine_ok,
+        "process": process or None,
+        "process_ok": process_ok,
+        "filaments": filaments,
+        "filaments_ok": filaments_ok,
+        "local_files_count": len(local_files),
+    }
+
+
+def collect(root: Path | None = None) -> dict[str, Any]:
+    root = root or repo_root()
     load_dotenv(root)
+    profile, profile_configured, profile_file = load_profile(root)
+
     py = sys.version_info
     imports = _import_status()
     openscad = which_openscad()
+    slicers = detect_slicers()
+    active_slicer_type, active_slicer_bin = which_slicer(
+        preferred_type=profile.slicer.get("type"),
+        configured_bin=profile.slicer.get("bin"),
+    )
+    cli_slicer_type, cli_slicer_bin = which_slicer(
+        preferred_type=profile.slicer.get("type"),
+        configured_bin=profile.slicer.get("bin"),
+        cli_only=True,
+    )
     orca = which_orca()
     skills = _skill_status(root)
     agent_md = (root / "agent.md").is_file() or (root / "AGENT.md").is_file()
     qsg = (root / "Manual_Asset" / "Snapmaker_U1_Quick_Start_Guide_V1.2.0.md").is_file()
+    printer_doc_ok = bool(profile.docs) and (root / profile.docs).is_file()
 
     errors: list[str] = []
     warnings: list[str] = []
@@ -77,10 +146,10 @@ def collect() -> dict:
 
     missing_imports = [k for k, ok in imports.items() if not ok]
     if missing_imports:
-        errors.append("Missing Python packages: " + ", ".join(missing_imports) + ". Run scripts/bootstrap.sh")
+        errors.append(f"Missing Python packages: {', '.join(missing_imports)}. Run `{_bootstrap_cmd_hint()}`")
 
     if not agent_md:
-        errors.append("agent.md is missing — it is the U1 source of truth for LLMs")
+        errors.append("agent.md is missing — it is the universal source of truth for LLMs")
     if not qsg:
         warnings.append("Quick Start markdown is missing under Manual_Asset/")
     missing_skills = [k for k, ok in skills.items() if not ok]
@@ -90,8 +159,7 @@ def collect() -> dict:
     scad_info = None
     if openscad is None:
         errors.append(
-            "OpenSCAD CLI not found. Install it (macOS: brew install --cask openscad) "
-            "or set OPENSCAD_PATH. Compile/preview loops cannot run without it."
+            f"OpenSCAD CLI not found. {_openscad_install_hint()}. Compile/preview loops cannot run without it."
         )
     else:
         code, out, err = _run([str(openscad), "--version"])
@@ -99,22 +167,58 @@ def collect() -> dict:
         if code != 0:
             warnings.append(f"OpenSCAD --version failed: {err or out}")
 
-    orca_info = None
-    if orca is None:
+    if not profile_configured:
         warnings.append(
-            "Snapmaker Orca / OrcaSlicer CLI not found. Slicing is optional (Metodo B). "
-            "Set ORCA_SLICER_BIN or install Snapmaker Orca. Default hand-off is still: open the 3MF in Snapmaker Orca."
+            "Printer profile not configured yet (.u1/profile.json missing; defaulting to Snapmaker U1). "
+            "Run `python scripts/u1 discover` and `python scripts/u1 init` to customize for your printer."
         )
-    else:
-        orca_info = {"path": str(orca), "ok": True}
 
-    host = os.environ.get("SNAPMAKER_U1_HOST", "").strip()
-    printer = {"configured": bool(host), "host": host or None, "port": int(os.environ.get("SNAPMAKER_U1_PORT", "7125"))}
-    if not host:
-        warnings.append("SNAPMAKER_U1_HOST unset — printer status/upload disabled until configured.")
+    flattened = _flattened_profiles_status(root, profile)
+    orca_info = {"path": str(orca), "ok": True} if orca else None
+    slicer_info = (
+        {
+            "type": active_slicer_type,
+            "path": str(active_slicer_bin),
+            "cli_slice_capable": cli_slicer_bin is not None,
+            "flattened_profiles": flattened,
+            "ok": True,
+        }
+        if active_slicer_bin
+        else None
+    )
+
+    if active_slicer_bin is None:
+        warnings.append(
+            "No 3D slicer binary detected on this PC. You can still generate .3mf/.stl files and transfer them, "
+            "or install a slicer (e.g. Snapmaker Orca / OrcaSlicer / PrusaSlicer / Bambu Studio)."
+        )
+    elif cli_slicer_bin is not None and not flattened["ready"]:
+        warnings.append(
+            "CLI slicer found, but flattened profiles are not configured yet. "
+            "Headless slicing (Level 1/2) needs flattened JSONs: run `python scripts/u1 profiles sync`."
+        )
+
+    backend_type = str(profile.backend.get("type") or "none")
+    host = profile.effective_host()
+    port = profile.effective_port()
+    printer = {
+        "backend": backend_type,
+        "configured": backend_type != "none" and bool(host),
+        "host": host or None,
+        "port": port,
+        "autonomy_level": profile.autonomy_level,
+    }
+    if backend_type != "none" and not host and profile.autonomy_level >= 1:
+        warnings.append(
+            f"Backend '{backend_type}' selected with autonomy level {profile.autonomy_level}, "
+            "but no printer host is configured (set PRINTER_HOST or run `u1 profile set --host <IP>`)."
+        )
 
     core_ok = not errors
-    payload = {
+    slicing_ready = bool(cli_slicer_bin is not None and flattened["ready"])
+    printer_ready = backend_type != "none" and bool(host)
+
+    return {
         "ok": core_ok,
         "tool": "u1-doctor",
         "version": __version__,
@@ -129,6 +233,19 @@ def collect() -> dict:
         "imports": imports,
         "openscad": scad_info,
         "orca": orca_info,
+        "slicer": slicer_info,
+        "slicers_detected": list(slicers.keys()),
+        "profile": {
+            "configured": profile_configured,
+            "path": str(profile_file),
+            "id": profile.id,
+            "name": profile.name,
+            "bed_mm": profile.bed_mm,
+            "extruders": profile.extruders,
+            "nozzle_mm": profile.nozzle_mm,
+            "autonomy_level": profile.autonomy_level,
+            "docs_present": printer_doc_ok,
+        },
         "printer": printer,
         "knowledge": {"agent_md": agent_md, "quick_start_md": qsg, "skills": skills},
         "path_uv": bool(shutil.which("uv")),
@@ -136,16 +253,16 @@ def collect() -> dict:
         "warnings": warnings,
         "tiers": {
             "core_llm_cad_loop": core_ok,
-            "slicing": orca is not None,
-            "printer": bool(host),
+            "slicing": slicing_ready,
+            "slicer_gui": active_slicer_bin is not None,
+            "printer": printer_ready,
         },
         "next": (
-            "Core loop ready: compile → preview → dfam → assemble-3mf."
+            "Core loop ready: compile → preview → dfam → assemble/handoff."
             if core_ok
-            else "Fix errors, then re-run: python scripts/u1 doctor"
+            else f"Fix errors (or run `{_bootstrap_cmd_hint()}`), then re-run: python scripts/u1 doctor"
         ),
     }
-    return payload
 
 
 def main(argv: list[str] | None = None) -> int:

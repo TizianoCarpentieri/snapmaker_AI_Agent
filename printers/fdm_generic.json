@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "id": "fdm-generic",
+  "name": "Stampante FDM Generica (Slicer-First)",
+  "vendor": "generic",
+  "kinematics": "fdm",
+  "bed_mm": [220.0, 220.0, 220.0],
+  "safe_bed_mm": [205.0, 205.0, 210.0],
+  "extruders": 1,
+  "tool_labels": [
+    {"tool": "T0", "display": "Estrusore 1", "klipper": "extruder"}
+  ],
+  "nozzle_mm": 0.4,
+  "min_wall_mm": 0.8,
+  "overhang_deg": 45.0,
+  "max_nozzle_temp": 260,
+  "max_bed_temp": 100,
+  "materials": ["PLA", "PETG", "TPU"],
+  "gcode_flavor": "",
+  "required_start_macros": [],
+  "expected_printer_id_contains": "",
+  "slicer": {
+    "type": "orcaslicer",
+    "bin": "",
+    "machine_profile": "",
+    "process_profile": "",
+    "filament_profiles": []
+  },
+  "backend": {
+    "type": "none",
+    "host": "",
+    "port": 7125,
+    "api_key_env": "PRINTER_API_KEY",
+    "camera_snapshot_url": "",
+    "camera_max_age_seconds": 60
+  },
+  "autonomy_level": 0,
+  "docs": "printers/fdm_generic.md"
+}

@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "id": "ender3-v3",
+  "name": "Creality Ender-3 V3 / K1 (Klipper)",
+  "vendor": "creality",
+  "kinematics": "corexz-or-corexy",
+  "bed_mm": [220.0, 220.0, 250.0],
+  "safe_bed_mm": [210.0, 210.0, 240.0],
+  "extruders": 1,
+  "tool_labels": [
+    {"tool": "T0", "display": "Estrusore 1", "klipper": "extruder"}
+  ],
+  "nozzle_mm": 0.4,
+  "min_wall_mm": 0.8,
+  "overhang_deg": 45.0,
+  "max_nozzle_temp": 300,
+  "max_bed_temp": 100,
+  "materials": ["PLA", "PETG", "TPU", "ABS", "ASA"],
+  "gcode_flavor": "klipper",
+  "required_start_macros": [],
+  "expected_printer_id_contains": "",
+  "slicer": {
+    "type": "orcaslicer",
+    "bin": "",
+    "machine_profile": "",
+    "process_profile": "",
+    "filament_profiles": []
+  },
+  "backend": {
+    "type": "moonraker-generic",
+    "host": "",
+    "port": 7125,
+    "api_key_env": "PRINTER_API_KEY",
+    "camera_snapshot_url": "",
+    "camera_max_age_seconds": 60
+  },
+  "autonomy_level": 0,
+  "docs": "printers/klipper_generic.md"
+}

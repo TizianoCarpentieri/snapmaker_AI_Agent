@@ -1,46 +1,149 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 from pathlib import Path
+from typing import Any
 
+from u1tools.gcode_check import extract_gcode_from_3mf, validate_gcode_file
 from u1tools.iojson import emit
-from u1tools.paths import load_dotenv, repo_root, which_orca
+from u1tools.paths import load_dotenv, repo_root, which_slicer
+from u1tools.profile import PrinterProfile, load_profile
 
-# Real Orca CLI (OrcaSlicer 2.3/2.4). There is no --slice-all-plate flag.
-# --slice 0 = all plates; --slice N = plate N (1-based in some builds, 0=all).
+# Real Orca / Snapmaker Orca / Bambu Studio CLI flags.
+# --slice 0 = all plates; --load-settings "machine.json;process.json"; --load-filaments "f1.json;f2.json".
+
+
+def _validate_flattened_profile(path: Path, label: str) -> str | None:
+    if not path.is_file():
+        return f"{label} profile not found: {path}"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return f"{label} profile is not valid JSON ({path}): {exc}"
+    if not isinstance(data, dict):
+        return f"{label} profile must be a JSON object: {path}"
+    if "inherits" in data:
+        return (
+            f"{label} profile '{path.name}' still contains 'inherits' ({data['inherits']!r}). "
+            "Orca CLI silently falls back to wrong defaults on inherited JSONs. "
+            "Flatten it first with `python scripts/u1 profiles flatten` or `python scripts/u1 profiles sync`."
+        )
+    return None
+
+
+def _split_filament_args(raw_filaments: list[str] | None) -> list[Path]:
+    out: list[Path] = []
+    if not raw_filaments:
+        return out
+    for item in raw_filaments:
+        for part in str(item).split(";"):
+            p = part.strip()
+            if p:
+                out.append(Path(p))
+    return out
 
 
 def slice_model(
     model: Path,
     *,
     out_dir: Path,
-    machine: Path | None,
-    process: Path | None,
-    filament: Path | None,
+    machine: Path | None = None,
+    process: Path | None = None,
+    filaments: list[Path] | None = None,
+    filament: Path | None = None,
     plate: str = "0",
     orient: bool = False,
     arrange: bool = False,
-) -> dict:
-    binary = which_orca()
+    profile: PrinterProfile | None = None,
+    slicer_bin: Path | None = None,
+    validate: bool = True,
+) -> dict[str, Any]:
+    if profile is None:
+        profile, _, _ = load_profile()
+
+    if slicer_bin is not None:
+        binary = slicer_bin
+        slicer_type = str(profile.slicer.get("type") or "orcaslicer")
+    else:
+        slicer_type, binary = which_slicer(
+            preferred_type=profile.slicer.get("type"),
+            configured_bin=profile.slicer.get("bin"),
+            cli_only=True,
+        )
     if binary is None:
         return {
             "ok": False,
             "tool": "u1-slice",
-            "error": "Orca/Snapmaker Orca CLI not found",
+            "error": "CLI-capable slicer (Snapmaker Orca / OrcaSlicer / Bambu Studio) not found",
             "hint": (
-                "Slicing is Metodo B (opt-in). Default: open the 3MF in Snapmaker Orca. "
-                "If you need CLI, install Snapmaker Orca and set ORCA_SLICER_BIN. "
-                "Use flattened U1 profiles — inherited JSON silently falls back to defaults."
+                "Slicing CLI is opt-in (Level 1/2). Default Level 0: open the .3mf in your slicer GUI. "
+                "To enable CLI slicing, install Snapmaker Orca or OrcaSlicer and run `python scripts/u1 profiles sync`."
             ),
         }
+
     model = model.resolve()
     if not model.is_file():
         return {"ok": False, "tool": "u1-slice", "error": f"model not found: {model}"}
+
+    # Resolve defaults from profile / .env if omitted
+    if machine is None:
+        m_cfg = profile.slicer.get("machine_profile") or os.environ.get("U1_ORCA_MACHINE", "").strip()
+        if m_cfg:
+            machine = Path(m_cfg)
+    if process is None:
+        p_cfg = profile.slicer.get("process_profile") or os.environ.get("U1_ORCA_PROCESS", "").strip()
+        if p_cfg:
+            process = Path(p_cfg)
+
+    fil_list: list[Path] = list(filaments or [])
+    if filament is not None and filament not in fil_list:
+        fil_list.append(filament)
+    if not fil_list:
+        cfg_fils = profile.slicer.get("filament_profiles") or []
+        if cfg_fils:
+            fil_list = [Path(f) for f in cfg_fils if str(f).strip()]
+        else:
+            env_f = os.environ.get("U1_ORCA_FILAMENT", "").strip()
+            if env_f:
+                fil_list = _split_filament_args([env_f])
+
+    if len(fil_list) > profile.extruders:
+        return {
+            "ok": False,
+            "tool": "u1-slice",
+            "error": f"{len(fil_list)} filament profiles exceed {profile.name} extruder limit ({profile.extruders}).",
+        }
+
+    # Refuse non-flattened profiles before launching the slicer (Fix B9-1)
+    profile_errors: list[str] = []
+    if machine is not None:
+        err = _validate_flattened_profile(machine.resolve(), "machine")
+        if err:
+            profile_errors.append(err)
+    if process is not None:
+        err = _validate_flattened_profile(process.resolve(), "process")
+        if err:
+            profile_errors.append(err)
+    for idx, fpath in enumerate(fil_list):
+        err = _validate_flattened_profile(fpath.resolve(), f"filament[{idx}]")
+        if err:
+            profile_errors.append(err)
+    if profile_errors:
+        return {
+            "ok": False,
+            "tool": "u1-slice",
+            "error": " ; ".join(profile_errors),
+            "profile_errors": profile_errors,
+            "hint": "Run `python scripts/u1 profiles sync` to generate flattened JSON profiles automatically.",
+        }
+
     out_dir.mkdir(parents=True, exist_ok=True)
     export_3mf = out_dir / f"{model.stem}.gcode.3mf"
     cmd = [str(binary), "--slice", plate, "--outputdir", str(out_dir), "--export-3mf", str(export_3mf)]
+
     settings: list[str] = []
     if machine:
         settings.append(str(machine.resolve()))
@@ -48,8 +151,8 @@ def slice_model(
         settings.append(str(process.resolve()))
     if settings:
         cmd.extend(["--load-settings", ";".join(settings)])
-    if filament:
-        cmd.extend(["--load-filaments", str(filament.resolve())])
+    if fil_list:
+        cmd.extend(["--load-filaments", ";".join(str(f.resolve()) for f in fil_list)])
     if orient:
         cmd.extend(["--orient", "1"])
     if arrange:
@@ -61,26 +164,86 @@ def slice_model(
     except subprocess.TimeoutExpired:
         return {"ok": False, "tool": "u1-slice", "error": "slice timeout (600s)", "cmd": cmd}
 
-    ok = p.returncode == 0
+    if p.returncode != 0:
+        return {
+            "ok": False,
+            "tool": "u1-slice",
+            "slicer": slicer_type,
+            "cmd": cmd,
+            "returncode": p.returncode,
+            "output_dir": str(out_dir),
+            "export_3mf": str(export_3mf) if export_3mf.exists() else None,
+            "stdout": p.stdout[-8000:],
+            "stderr": p.stderr[-8000:],
+            "error": (p.stderr or p.stdout or "slice failed")[-4000:],
+            "hint": "Check flattened profiles or open the .3mf directly in the slicer GUI. Never hand-write G-code.",
+        }
+
+    # Verify sliced artifact actually exists and extract runnable .gcode (Fix B9-1 & B9-2)
+    extracted_gcode: Path | None = None
+    target_for_check: Path | None = None
+
+    if export_3mf.is_file() and export_3mf.stat().st_size > 100:
+        target_for_check = export_3mf
+        out_gcode = out_dir / f"{model.stem}.gcode"
+        try:
+            text, _ = extract_gcode_from_3mf(export_3mf, out_gcode=out_gcode)
+            if text:
+                extracted_gcode = out_gcode
+        except Exception:
+            extracted_gcode = None
+    else:
+        direct_gcodes = sorted(out_dir.glob("*.gcode"))
+        if direct_gcodes and direct_gcodes[0].stat().st_size > 20:
+            extracted_gcode = direct_gcodes[0]
+            target_for_check = extracted_gcode
+
+    if target_for_check is None:
+        return {
+            "ok": False,
+            "tool": "u1-slice",
+            "slicer": slicer_type,
+            "cmd": cmd,
+            "returncode": p.returncode,
+            "output_dir": str(out_dir),
+            "export_3mf": None,
+            "gcode": None,
+            "stdout": p.stdout[-8000:],
+            "stderr": p.stderr[-8000:],
+            "error": "Slicer exited 0 but produced no .gcode.3mf or .gcode output.",
+        }
+
+    validation: dict[str, Any] | None = None
+    if validate:
+        validation = validate_gcode_file(extracted_gcode or target_for_check, profile=profile)
+        ok = bool(validation.get("ok"))
+    else:
+        ok = True
+
+    summary_it = validation.get("summary_it") if validation else None
+    meta = (validation or {}).get("metadata") or {}
     return {
         "ok": ok,
         "tool": "u1-slice",
+        "slicer": slicer_type,
+        "printer": profile.name,
         "cmd": cmd,
         "returncode": p.returncode,
         "output_dir": str(out_dir),
-        "export_3mf": str(export_3mf) if export_3mf.exists() else None,
-        "stdout": p.stdout[-8000:],
-        "stderr": p.stderr[-8000:],
+        "export_3mf": str(export_3mf) if export_3mf.is_file() else None,
+        "gcode": str(extracted_gcode) if extracted_gcode and extracted_gcode.is_file() else None,
+        "summary_it": summary_it,
+        "estimated_time_str": meta.get("estimated_time_str"),
+        "filament_used_g": meta.get("filament_used_g"),
+        "validation": validation,
+        "stdout": p.stdout[-4000:],
+        "stderr": p.stderr[-4000:],
+        "error": None if ok else "G-code safety validation failed (see validation.issues). Do not upload or print.",
         "hint": (
-            None
+            f"Slice verified: {summary_it}. Ready for `u1 printer upload` (Level 1/2)."
             if ok
-            else (
-                "Validate the G-code header: printer_settings_id must be a Snapmaker U1 profile, "
-                "flavor Klipper, T ≤ 300 °C, ≤4 filaments, first Tn in T0–T3. "
-                "Do not hand-write G-code if this fails."
-            )
+            else "Fix the profile/model and re-slice, or open part.3mf in the slicer GUI. Never edit G-code by hand."
         ),
-        "error": None if ok else (p.stderr or p.stdout or "slice failed")[-4000:],
     }
 
 
@@ -89,25 +252,31 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="u1 slice")
     p.add_argument("model", type=Path)
     p.add_argument("-d", "--out-dir", type=Path, required=True)
-    p.add_argument("--machine", type=Path, default=os.environ.get("U1_ORCA_MACHINE") or None)
-    p.add_argument("--process", type=Path, default=os.environ.get("U1_ORCA_PROCESS") or None)
-    p.add_argument("--filament", type=Path, default=os.environ.get("U1_ORCA_FILAMENT") or None)
+    p.add_argument("--machine", type=Path, default=None)
+    p.add_argument("--process", type=Path, default=None)
+    p.add_argument(
+        "--filament",
+        action="append",
+        default=[],
+        help="flattened filament JSON (repeatable or ;-separated for multi-color jobs)",
+    )
     p.add_argument("--plate", default="0", help="0 = all plates")
     p.add_argument("--orient", action="store_true")
     p.add_argument("--arrange", action="store_true")
+    p.add_argument("--profile", type=Path, default=None, help="explicit printer profile JSON path")
     args = p.parse_args(argv)
-    machine = Path(args.machine) if args.machine else None
-    process = Path(args.process) if args.process else None
-    filament = Path(args.filament) if args.filament else None
+    profile, _, _ = load_profile(explicit_path=args.profile)
+    fils = _split_filament_args(args.filament)
     return emit(
         slice_model(
             args.model,
             out_dir=args.out_dir,
-            machine=machine,
-            process=process,
-            filament=filament,
+            machine=args.machine,
+            process=args.process,
+            filaments=fils or None,
             plate=args.plate,
             orient=args.orient,
             arrange=args.arrange,
+            profile=profile,
         )
     )

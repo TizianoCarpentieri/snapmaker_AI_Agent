@@ -1,11 +1,11 @@
 ---
 name: checking-environment
-description: Use when cloning this repo, before the first CAD compile, when OpenSCAD/Orca/Python fail to start, or when the user asks to bootstrap/doctor/replicate the environment. Slash: /checking-environment
+description: Use when cloning this repo, before the first CAD compile, when OpenSCAD/slicer/Python fail to start, or when the user asks to bootstrap/doctor/replicate the environment. Slash: /checking-environment
 ---
 
-# Checking environment
+# Checking Environment
 
-Un LLM non deve indovinare i binari. Lo stato dell’ambiente è un JSON, non una chiacchiera.
+Un LLM non deve indovinare i binari. Lo stato dell’ambiente è un JSON deterministico.
 
 ## Obbligo
 
@@ -16,24 +16,27 @@ python scripts/u1 doctor
 ```
 
 - `ok: true` e `tiers.core_llm_cad_loop: true` → procedi.
-- `errors` non vuoto → **non** generare geometria. Mostra gli errori e indica `bash scripts/bootstrap.sh`.
-- `warnings` (Orca assente, stampante non configurata) → il loop CAD resta valido; slicing e Moonraker restano opt-in.
+- `profile.configured: false` → esegui `skills/configuring-printer/SKILL.md` (`u1 discover` → `u1 init`).
+- `errors` non vuoto → **non** generare geometria. Mostra gli errori e indica il bootstrap corretto per l'OS.
+- `warnings` (slicer assente, profili non ancora flattened, host stampante vuoto) → il loop CAD resta pienamente operativo.
+- Nota: `tiers.slicing` è `true` **solo** se esiste uno slicer CLI **e** i profili flattened sono pronti (`u1 profiles sync`).
 
-## Replica da clone
+## Replica da clone (nessun Python di sistema richiesto)
+
+I wrapper installano `uv` e lanciano `bootstrap.py` direttamente con Python 3.12 gestito da `uv`:
+
+```powershell
+# Windows (PowerShell)
+powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1
+.\.venv\Scripts\activate
+```
 
 ```bash
 # macOS / Linux
-python3 scripts/bootstrap.py
-# oppure: bash scripts/bootstrap.sh
-
-# Windows (PowerShell)
-powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1
+bash scripts/bootstrap.sh
+source .venv/bin/activate
 ```
 
-Poi attiva il venv (`source .venv/bin/activate` / `.venv\Scripts\activate`).
+Il bootstrap è leggero di default: crea `.venv` (Python 3.12), installa OpenSCAD e **rileva** gli slicer già presenti sul PC senza scaricare 200 MB inutili. Per scaricare anche uno slicer: `--install-slicer snapmaker-orca` oppure `--install-slicer orcaslicer`.
 
-**Se l’utente non sa cos’è Python:** non spiegare gli interpreti. Digli di aprire la cartella del progetto e seguire `docs/SCEGLI_PYTHON.md` (Cmd/Ctrl+Shift+P → Select Interpreter → riga con `.venv` e `3.12`, mai `3.14`). Verifica tu con `u1 doctor`: il campo `python.version` deve iniziare per `3.12` e `executable` deve contenere `.venv`.
-
-Python di progetto: **3.12** (`.python-version`). Il Python di sistema può essere più nuovo: `build123d`/OCCT vogliono 3.11–3.12. OpenSCAD è il CAD **garantito**. Snapmaker Orca serve per aprire il `.3mf` e stampare; il bootstrap lo scarica se manca (`--skip-orca` per ometterlo).
-
-Dettagli e livelli (core / slicing / printer): `docs/REQUIREMENTS.md`. Vincoli macchina: `agent.md`.
+**Se l’utente non sa cos’è Python in VS Code:** `.vscode/settings.json` punta già al `.venv` in modo cross-platform. Se VS Code agganciasse comunque un altro Python, guida con `docs/SCEGLI_PYTHON.md` (seleziona `.venv` con `3.12`).

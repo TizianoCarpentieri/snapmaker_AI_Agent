@@ -1,93 +1,90 @@
-# Agent Stampante U1
+# Agent Stampante 3D — Toolchain AI Universale (Snapmaker U1, Klipper/Moonraker, FDM)
 
-Toolchain per produrre modelli 3D **stampabili** sulla [Snapmaker U1](https://wiki.snapmaker.com/en/snapmaker_u1). Qualsiasi LLM in un IDE (Grok, Claude Code, Cursor, Copilot, …) usa gli stessi vincoli e gli stessi comandi.
+Toolchain **harness-agnostica** per trasformare un'idea in linguaggio naturale in un **modello 3D verificato e stampabile in sicurezza** con qualsiasi LLM (Claude Code, Cursor, Antigravity, Copilot, Codex, Grok, …).
 
-Flusso di default (niente API stampante):
+## Stampanti supportate
 
-**chiedi cosa serve → genera il pezzo → mostra l’anteprima → consegna un `.3mf` da aprire in Snapmaker Orca.**
+1. **Snapmaker U1** (supporto nativo completo: 4 toolhead indipendenti `T0`–`T3`, `moonraker-u1`, `print_task_config`, `filament_detect`, Snapmaker Orca).
+2. **Qualsiasi stampante Klipper / Moonraker** (Voron, Creality K1/K2/Ender-3 V3, Elegoo Neptune 4, QIDI, Sovol, …) con **discovery dinamico** degli oggetti Klipper (`moonraker-generic`).
+3. **Qualsiasi stampante FDM in modalità Slicer-First** (Bambu Lab, Prusa, Marlin, Snapmaker Artisan/J1/A-series, …) con `.3mf` conforme 3MF Core (colori `#RRGGBB` + `Metadata/model_settings.config`) e controlli DfAM su misura.
 
-## Clone su un PC nuovo (macOS o Windows)
+## 3 Livelli di Autonomia (opt-in)
 
-Serve: un IDE con un LLM, e rete. Non serve essere maker.
+| Livello | Flusso | Cosa fa |
+| --- | --- | --- |
+| **Livello 0** *(default rapido)* | **Slicer-First** | CAD parametrico → preview PNG → `dfam` → `part.3mf` (anche multicolore) + card guidata + apertura nello slicer (`u1 open`) |
+| **Livello 1** *(semi-auto)* | **Slice + Upload** | Slicing CLI con profili auto-flattened + validazione G-code + riepilogo umano (tempo/grammi) + upload in rete (`print=false`) |
+| **Livello 2** *(stampa guidata)* | **Safety Gate** | Tutto il Livello 1 + `preflight` deterministico nel codice (G-code valido, stampante `standby`, filamento/ugello, foto camera fresca) + conferma esplicita su piatto libero (`AVVIA STAMPA` / `START PRINT`) |
 
-**macOS / Linux**
+## Installazione in 1 comando (nessun Python di sistema richiesto)
 
-```bash
-git clone https://github.com/TizianoCarpentieri/snapmaker_u1-AI_Agent.git AgentStampanteU1
-cd AgentStampanteU1
-python3 scripts/bootstrap.py
-source .venv/bin/activate
-python scripts/u1 doctor
-```
+I wrapper installano `uv` e gestiscono automaticamente Python 3.12 + OpenSCAD, rilevando gli slicer già presenti sul PC (senza scaricare 200 MB inutili a scatola chiusa).
 
 **Windows (PowerShell)**
-
 ```powershell
-git clone https://github.com/TizianoCarpentieri/snapmaker_u1-AI_Agent.git AgentStampanteU1
-cd AgentStampanteU1
+git clone https://github.com/TizianoCarpentieri/snapmaker_AI_Agent.git AgentStampante3D
+cd AgentStampante3D
 powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1
 .\.venv\Scripts\activate
 python scripts\u1 doctor
 ```
 
-Il bootstrap:
+**macOS / Linux**
+```bash
+git clone https://github.com/TizianoCarpentieri/snapmaker_AI_Agent.git AgentStampante3D
+cd AgentStampante3D
+bash scripts/bootstrap.sh
+source .venv/bin/activate
+python scripts/u1 doctor
+```
 
-1. installa `uv` e Python **3.12** nel `.venv` (anche se sul PC c’è un Python più nuovo);
-2. installa i pacchetti Python del progetto;
-3. se mancano, scarica **OpenSCAD** e **Snapmaker Orca** in una cartella utente (niente password admin);
-4. prova a installare le estensioni VS Code raccomandate;
-5. lancia `u1 doctor` e un cubo di prova.
+Flag opzionali del bootstrap: `--skip-apps` (solo Python `.venv`), `--install-slicer snapmaker-orca` oppure `--install-slicer orcaslicer`.
 
-Flag utili: `--skip-apps` (solo Python), `--skip-orca` (OpenSCAD sì, Orca no — Orca pesa ~200 MB).
+## Prima configurazione (Discovery)
 
-`python scripts/u1 doctor` è ok quando `ok: true` e `tiers.core_llm_cad_loop: true`. Orca assente è un warning: puoi comunque generare il 3MF e aprirlo dopo.
+```bash
+python scripts/u1 discover
+# Modalità Rapida (scegli un preset pronto):
+python scripts/u1 init --preset snapmaker-u1
+# oppure Klipper generica con auto-flatten profili slicer:
+python scripts/u1 init --preset klipper-generic --name "Voron 2.4" --bed 300,300,280 --host 192.168.1.50 --autonomy 1 --auto-flatten
+# oppure FDM generica Slicer-First:
+python scripts/u1 init --preset fdm-generic --bed 220,220,220 --slicer prusaslicer
+```
 
-### Un click in VS Code (anche se non sai cos’è Python)
+Oppure chiedi direttamente al tuo agente AI: seguirà `skills/configuring-printer/SKILL.md`.
 
-Apri **questa cartella** in VS Code. Poi:
-
-1. Mac: **Cmd+Shift+P** — Windows: **Ctrl+Shift+P**
-2. Scrivi `interprete` → **Python: Select Interpreter**
-3. Scegli la riga con **`.venv`** e **`3.12`**. Non quella con `3.14`.
-
-È come scegliere la cassetta degli attrezzi del progetto, non quella del computer. Guida con le schermate a parole: [`docs/SCEGLI_PYTHON.md`](docs/SCEGLI_PYTHON.md).
-
-Dettaglio tecnico: [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md).
-
-## Cosa deve leggere un LLM
-
-| File | Ruolo |
-| --- | --- |
-| [`AGENTS.md`](AGENTS.md) | Puntatore universale |
-| [`agent.md`](agent.md) | Vincoli U1 **e** come parlare all’utente (sezione 11) |
-| [`skills/u1-pipeline/SKILL.md`](skills/u1-pipeline/SKILL.md) | Dal “fammi un supporto” al file per Orca |
-| [`Manual_Asset/Snapmaker_U1_Quick_Start_Guide_V1.2.0.md`](Manual_Asset/Snapmaker_U1_Quick_Start_Guide_V1.2.0.md) | Quick Start ufficiale |
-
-## CLI
+## CLI Principale (JSON su stdout, diagnostica su stderr)
 
 ```text
-python scripts/u1 doctor
-python scripts/u1 compile examples/cube.scad -o artifacts/cube.stl
-python scripts/u1 preview artifacts/cube.stl -d artifacts/preview
-python scripts/u1 dfam artifacts/cube.stl
-python scripts/u1 handoff artifacts/cube.stl -d models/cube --tool T0 --material PLA
-python scripts/u1 open models/cube/part.3mf    # apre Snapmaker Orca, stesso PC
+python scripts/u1 doctor                  # stato ambiente, slicer, profili e tier
+python scripts/u1 discover                # rileva slicer locali, preset e configurazione
+python scripts/u1 init --preset ...       # crea/aggiorna .u1/profile.json e .env
+python scripts/u1 profile show|set ...    # ispeziona o cambia ugello, IP, autonomy (0/1/2)
+python scripts/u1 profiles sync           # appiattisce automaticamente i profili slicer locali
+python scripts/u1 compile part.scad -o part.stl
+python scripts/u1 preview part.stl -d preview/
+python scripts/u1 dfam part.stl           # controlli DfAM deterministici sul profilo attivo
+python scripts/u1 handoff part.stl -d models/nome --tool T0 --material PLA
+python scripts/u1 handoff toolmap.json -d models/nome     # multicolore / multiparte
+python scripts/u1 open models/nome/part.3mf               # apre lo slicer configurato
+python scripts/u1 slice models/nome/part.3mf -d models/nome/slice
+python scripts/u1 check-gcode models/nome/slice/part.gcode
+python scripts/u1 printer status|snapshot|upload|preflight|start ...
 ```
 
-JSON su stdout, log su stderr.
+## Layout del Repository
 
-Il file da stampare è **`models/<nome>/part.3mf`**. Istruzioni umane in `APRI_IN_ORCA.md`.
-
-## Layout
-
-```
-agent.md                 conoscenza U1 + interview
-AGENTS.md                contratto per qualsiasi agente
-skills/                  skill universali
-scripts/bootstrap.py     installa venv + app (Mac/Windows)
-scripts/u1               CLI
-src/u1tools/             implementazione
-docs/REQUIREMENTS.md     come replicare l’ambiente
-Manual_Asset/            Quick Start
-models/                  output dei pezzi (non in git)
+```text
+AGENTS.md                contratto universale per qualsiasi LLM
+agent.md                 conoscenza universale: dialogo, DfAM, safety, livelli 0/1/2
+printers/                preset JSON e schede hardware (Snapmaker U1, Klipper, FDM, Bambu, Prusa, Ender-3 V3, Voron)
+skills/                  9 skill universali (inclusa configuring-printer)
+scripts/bootstrap.*      bootstrap 1-comando via uv (Windows, macOS, Linux)
+scripts/u1               entrypoint CLI
+src/u1tools/             motore Python + backends/ (none, moonraker-generic, moonraker-u1)
+profiles/                profili slicer flattened (generati in profiles/local/)
+tests/                   suite pytest completa
+docs/                    REQUIREMENTS.md e SCEGLI_PYTHON.md
+Manual_Asset/            Snapmaker U1 Quick Start Guide
 ```

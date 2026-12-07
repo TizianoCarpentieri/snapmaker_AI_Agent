@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "id": "prusa-mk4",
+  "name": "Prusa MK4 / MK4S / CORE One",
+  "vendor": "prusa",
+  "kinematics": "cartesian-or-corexy",
+  "bed_mm": [250.0, 210.0, 220.0],
+  "safe_bed_mm": [240.0, 200.0, 210.0],
+  "extruders": 1,
+  "tool_labels": [
+    {"tool": "T0", "display": "Estrusore 1", "klipper": "extruder"}
+  ],
+  "nozzle_mm": 0.4,
+  "min_wall_mm": 0.8,
+  "overhang_deg": 45.0,
+  "max_nozzle_temp": 290,
+  "max_bed_temp": 120,
+  "materials": ["PLA", "PETG", "TPU", "ASA", "PC"],
+  "gcode_flavor": "",
+  "required_start_macros": [],
+  "expected_printer_id_contains": "",
+  "slicer": {
+    "type": "prusaslicer",
+    "bin": "",
+    "machine_profile": "",
+    "process_profile": "",
+    "filament_profiles": []
+  },
+  "backend": {
+    "type": "none",
+    "host": "",
+    "port": 7125,
+    "api_key_env": "PRINTER_API_KEY",
+    "camera_snapshot_url": "",
+    "camera_max_age_seconds": 60
+  },
+  "autonomy_level": 0,
+  "docs": "printers/fdm_generic.md"
+}
