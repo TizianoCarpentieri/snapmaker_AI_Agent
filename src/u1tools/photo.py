@@ -76,7 +76,7 @@ def _generate(args, root: Path, job: Path, images: list[str]) -> None:
         if proc.returncode or not post_file.is_file():
             raise ValueError("Local engine failed. Check stderr, GPU driver, VRAM and weights.")
         try:
-            trellis.post_to_glb(post_file, job / "raw.glb")
+            trellis.post_to_glb(post_file, job / "raw.glb", qem_bin=trellis.post_replay_binary(exe))
         finally:
             post_file.unlink(missing_ok=True)
     if proc.returncode or not (job / "raw.glb").is_file():

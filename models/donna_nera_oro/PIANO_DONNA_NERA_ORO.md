@@ -39,11 +39,21 @@ Piano passo-passo verificato sulle documentazioni ufficiali (**Microsoft TRELLIS
 - Guard watertight in `mesh.py:_bodies` per impedire che la rimozione di 1 triangolo sliver buchi una mesh densa già chiusa.
 - Rilevamento automatico `snapmaker-orca.exe` (`bootstrap.py`, `paths.py`) e iniezione automatica CUDA PATH da registro Windows (`trellis.runtime_env`).
 
-### 5. Prossimi passi pianificati per la Sessione 2 (in ordine di priorità)
-1. **Fix post-processing qualità (`--band 1` + QEM C++ `post-replay` al posto di `manifold3d.simplify`)** + **1 test mirato Marcia 2 `--multiview` (`MV4` / `MV3` a `1024`)** per misurare il vero tetto di TRELLIS.2 multi-vista su collo/profili/volto.
-2. **Se TRELLIS.2 MV resta < 8/10 sul volto:** valutare motori progettati per fedeltà pixel/superficie compatibili con licenza UE:
-   - **Locali su RTX 3090 (già nel binario `trellis-cli.exe`, richiedono download pesi con conferma):** **`--model pixal3d`** (view-aligned pixel projection) e **`--model direct3d`** (`Direct3D-V3` sparse surface refinement, anche su `--coarse-mesh` multi-view). *(Escluso Hunyuan3D 2.0/2.1 per restrizione territoriale UE della licenza Community.)*
-   - **Cloud frontier opt-in (previa conferma costi/upload):** **Meshy v6 Multi-View** (`--engine fal-meshy --allow-paid-cloud`) o **Rodin Gen-2 / Tripo Multi-View** sugli stessi 4 clay 360°.
+### 5. Follow-up Strada 1 — Test Marcia 2 `--multiview` (`MV4` & `MV3` a `1024`) + `--band 1` + tolleranza `0.0001` (2026-12-17)
+
+Svolta netta dopo aver applicato **`--band 1`** (`eps = 0,0009794`, 2× più inciso rispetto a `0,001965`), tolleranza **`0.0001`** (`0,015 mm` a 150 mm, al posto del `0.00035` che sfaccettava la pelle) e **condizionamento multi-vista reale (`MV4` 4 viste e `MV3` 3 viste)**:
+
+| Run | Viste | Tempo GPU | Tempo totale | Triangoli STL | `edge_p50 / p95 / p99` | Esito visivo & confronto |
+| --- | --- | --- | --- | --- | --- | --- |
+| **`run_MV4_bf_1024_s42`** | 4 (`0°/90°/180°/270°`) | `323,9 s` (`5m24s`) | `484,6 s` (`8m05s`) | `4,36M` (`8` corpi: `body_01` 218 MB + 7 micro-schegge) | **`0,174 / 0,749 / 1,367 mm`** | **Salto enorme (~8,5–9/10):** pelle liscia come marmo (zero faccette), identità facciale, collo, clavicole, décolleté, rose, basamento scanalato e **retro capelli 1:1 con `back.jpg`** (zero chiazza calva). **Tutte e 5 le farfalle presenti, nitide e con nervature!** Note minori: bordo ciglia/palpebre un po' più marcato e orecchio elfico leggermente coperto dai capelli. |
+| **`run_MV3_bf_1024_s42`** | 3 (`0°/90°/180°`) | `275,8 s` (`4m36s`) | `410,4 s` (`6m50s`) | `4,73M` (`1` corpo) | **`0,174 / 0,741 / 1,338 mm`** | **Volto, palpebre chiuse serene, naso, labbra, orecchio elfico, collo e retro praticamente 1:1 (~9,5/10)** con `front.jpg` / `right.jpg` / `back.jpg`! Però senza `left.jpg` **si perdono 2 delle 5 farfalle** (spalla destra e petto basso a sinistra). |
+
+**Nota tecnica verificata su `post-replay.exe` (MSVC):** il target `post-replay.exe` si compila in ~2 s, ma in upstream `src/post_replay.cpp:206` la somma `fread(&V)+fread(&F)+fread(&Mv)+fread(&res)` ha ordine di valutazione non specificato in C++ e MSVC `/O2` la valuta da destra a sinistra (uscendo silenziosamente con `rc=1` sui file `.post`). Il fallback `manifold3d.simplify(max_ext * 0.0001)` ha comunque dimezzato `edge_p99` (`2,91 → 1,34 mm`) ed eliminato visivamente tutte le faccette sulla pelle; se in seguito vorremo scendere da 4,4M a ~800K triangoli per velocizzare lo slicer, basterà passare a `post-replay` un `.obj` o fixare quella riga di `fread`.
+
+### 6. Prossimi passi consigliati per la Sessione 2
+1. **Confronto visivo dell'utente** tra **`run_MV4_bf_1024_s42`** (5/5 farfalle + pelle liscia + retro 1:1) e **`run_MV3_bf_1024_s42`** (volto/palpebre/orecchio 1:1, 3/5 farfalle).
+2. **Se la qualità di `MV4`/`MV3` convince:** spingere **`MV4` e/o `MV3` a `1536`** (con `--band 1`) + 2 seed extra (`101`, `7`) per avere contemporaneamente **volto da `MV3` + 5/5 farfalle da `MV4`** (oppure **`MV3` su `input_clean` a `1536`** + 5 farfalle STL dedicate), poi rifinitura base (`--largest --cut-mm 1.5`), DfAM verde, `.3mf` e slicing "Qualità Galleria" su Snapmaker U1.
+3. **Solo se si volesse spingere oltre il tetto di TRELLIS.2 MV:** valutare `Pixal3D` / `Direct3D-V3` locali (compatibili UE, già nel binario `trellis-cli.exe`) o un benchmark cloud opt-in (`Meshy v6` / `Rodin Gen-2`). *(Escluso Hunyuan3D 2.0/2.1 per restrizione territoriale UE della licenza Community.)*
 
 ---
 

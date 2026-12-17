@@ -118,7 +118,7 @@ def test_trellis_flags_and_version_probe(tmp_path, monkeypatch):
         assert [cmd[i + 1] for i, flag in enumerate(cmd) if flag == "--view"] == [
             "right.png:90", "back.png:180", "left.png:270"][:count - 1]
     cmd_post = trellis.command(exe, tmp_path, ["front.png"], 512, 42, dump_post="raw.post")
-    assert cmd_post[-2:] == ["--dump-post", "raw.post"]
+    assert cmd_post[-4:] == ["--band", "1", "--dump-post", "raw.post"]
 
 
 def test_trellis_post_to_glb_preserves_z_up_coordinates(tmp_path):

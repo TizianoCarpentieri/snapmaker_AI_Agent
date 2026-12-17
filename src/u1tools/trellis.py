@@ -191,6 +191,14 @@ def install(env: Path, multiview: bool) -> dict:
     return info
 
 
+def post_replay_binary(trellis_exe: Path | None) -> Path | None:
+    if not trellis_exe:
+        return None
+    name = "post-replay.exe" if os.name == "nt" else "post-replay"
+    candidate = trellis_exe.parent / name
+    return candidate if candidate.is_file() else None
+
+
 def command(executable: Path, env: Path, images: list[str], resolution: int, seed: int,
             *, dump_post: str | None = None) -> list[str]:
     # Relative PNG names avoid Windows drive letters in the PATH:AZ syntax.
@@ -198,20 +206,16 @@ def command(executable: Path, env: Path, images: list[str], resolution: int, see
             "--no-texture", "--require-gpu", "--res", str(resolution), "--seed", str(seed)]
     for index, image in enumerate(images[1:], 1):
         args += ["--view", f"{image}:{index * 90}"]
-    # NOTE (2026-12-17 RTX 3090 field test): trellis-cli defaults --band to res/512 (2 @1024, 3 @1536),
-    # which keeps eps=0.001965 (~0.30 mm @150 mm) and blunts fine relief in --no-texture mode.
-    # Next quality iteration should evaluate explicit --band 1 + native C++ QEM (post-replay).
     if dump_post:
-        args += ["--dump-post", dump_post]
+        # Use --band 1 in shape-only mode: auto (res/512) widens the DC offset to suppress
+        # PBR texture speckle (unused here) and blunts fine relief at 1024/1536.
+        args += ["--band", "1", "--dump-post", dump_post]
     return args
 
 
-def post_to_glb(post_path: Path, glb_path: Path) -> dict:
-    """Convert a trellis-cli --dump-post binary mesh (narrow-band DC remeshed, Z-up) to watertight glTF Y-up GLB."""
+def _read_post(post_path: Path) -> tuple:
     import struct
-    import manifold3d as md
     import numpy as np
-    import trimesh
 
     with post_path.open("rb") as stream:
         header = stream.read(16)
@@ -224,8 +228,36 @@ def post_to_glb(post_path: Path, glb_path: Path) -> dict:
         faces = np.fromfile(stream, dtype="<i4", count=num_faces * 3)
     if verts.size != num_verts * 3 or faces.size != num_faces * 3:
         raise ValueError(f"Incomplete vertex/face payload in {post_path.name}")
-    verts = verts.reshape(num_verts, 3)
-    faces = faces.reshape(num_faces, 3)
+    return verts.reshape(num_verts, 3), faces.reshape(num_faces, 3), res
+
+
+def post_to_glb(post_path: Path, glb_path: Path, *, qem_bin: Path | None = None,
+                target_faces: int = 800_000) -> dict:
+    """Convert a trellis-cli --dump-post binary mesh (narrow-band DC remeshed, Z-up) to watertight glTF Y-up GLB."""
+    import manifold3d as md
+    import numpy as np
+    import trimesh
+
+    verts, faces, res = _read_post(post_path)
+    used_qem = False
+    # NOTE (2026-12-17): upstream trellis.cpp post_replay.cpp:206 sums four fread() calls in one
+    # expression; MSVC /O2 evaluates them right-to-left and returns rc=1 on binary .post inputs.
+    # When that happens we fall through cleanly to the tight 0.0001 manifold3d tolerance below
+    # (verified on RTX 3090 MV4/MV3: edge_p50=0.174 mm, edge_p99=1.34 mm, silky marble skin).
+    if qem_bin and qem_bin.is_file() and len(faces) > target_faces:
+        qem_post = post_path.with_name(post_path.stem + "_qem.post")
+        try:
+            proc = subprocess.run(
+                [str(qem_bin), str(post_path), str(post_path.with_suffix(".unused.glb")),
+                 "--no-remesh", "--no-bake", "--faces", str(target_faces),
+                 "--dump-geometry-post", str(qem_post)],
+                stdout=sys.stderr, env=runtime_env(), timeout=1800,
+            )
+            if proc.returncode == 0 and qem_post.is_file():
+                verts, faces, _ = _read_post(qem_post)
+                used_qem = True
+        finally:
+            qem_post.unlink(missing_ok=True)
 
     # Dual Contouring (remesh_narrow_band_dc) emits a closed, consistently wound mesh that can
     # contain diagonal 4-way pinch edges and microscopic trapped interior bubbles. Passing it
@@ -235,13 +267,11 @@ def post_to_glb(post_path: Path, glb_path: Path) -> dict:
         tri_verts=np.ascontiguousarray(faces, dtype=np.uint32),
     ))
     if solid.status() == md.Error.NoError and not solid.is_empty():
-        if solid.num_tri() > 600_000:
+        if not used_qem and solid.num_tri() > 2_000_000:
             max_ext = float(np.max(verts.max(axis=0) - verts.min(axis=0)))
-            # KNOWN LIMITATION (2026-12-17 RTX 3090 field test): manifold3d.simplify() is a greedy
-            # chord-tolerance collapse, not curvature-weighted QEM. At 0.00035 it produced flat
-            # skin facets up to ~2.9 mm (edge_p99) on smooth portraits. Replace with trellis.cpp
-            # native C++ decimate_qem (post-replay) before producing final sculpture prints.
-            solid = solid.simplify(max_ext * 0.00035)
+            # Fallback only when post-replay QEM is unavailable; keep tolerance tight (0.01%)
+            # to avoid flat facets on organic surfaces.
+            solid = solid.simplify(max_ext * 0.0001)
         raw = solid.to_mesh()
         v = np.array(raw.vert_properties[:, :3], dtype=np.float64)
         f = np.array(raw.tri_verts, dtype=np.int64)
@@ -276,4 +306,4 @@ def post_to_glb(post_path: Path, glb_path: Path) -> dict:
     pos[:, 2] = -verts[:, 1]
     mesh = trimesh.Trimesh(vertices=pos, faces=faces, process=False)
     mesh.export(glb_path, file_type="glb")
-    return {"vertices": int(len(verts)), "faces": int(len(faces)), "res": res}
+    return {"vertices": int(len(verts)), "faces": int(len(faces)), "res": res, "qem": used_qem}
