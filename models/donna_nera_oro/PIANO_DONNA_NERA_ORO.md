@@ -58,12 +58,21 @@ Applicati **`--band 1`** (`eps = 0,0009794`, 2× più inciso rispetto a `0,00196
 
 **Nota tecnica verificata su `post-replay.exe` (MSVC):** il target `post-replay.exe` si compila in ~2 s, ma in upstream `src/post_replay.cpp:206` la somma `fread(&V)+fread(&F)+fread(&Mv)+fread(&res)` ha ordine di valutazione non specificato in C++ e MSVC `/O2` la valuta da destra a sinistra (uscendo silenziosamente con `rc=1` sui file `.post`). Il fallback `manifold3d.simplify(max_ext * 0.0001)` ha comunque dimezzato `edge_p99` (`2,91 → 1,34 mm`) ed eliminato le faccette sulla pelle; il vero collo di bottiglia **non** è più la densità della mesh ma la **fedeltà generativa di TRELLIS.2 su ritratti/anatomia**.
 
-### 6. Temi aperti per il confronto strategico (Sessione 2 — obiettivo minimo `≥ 8 / 10`)
-1. **Confronto con motori NON basati solo su cross-attention DINOv3 (compatibili licenza UE):**
-   - **Locali su RTX 3090 (già presenti nel binario `trellis-cli.exe`, richiedono download pesi su consenso):** **`--model pixal3d`** (proiezione pixel view-aligned per bloccare volto, mento e busto ai pixel reali — limite: single-view) e **`--model direct3d`** (`Direct3D-V3` sparse surface refinement fino a `1536³`, applicabile anche via `--coarse-mesh` sopra una mesh multi-view!). *(Hunyuan3D 2.0/2.1 resta escluso in UE per licenza Community.)*
-   - **Cloud frontier Multi-View (opt-in a pagamento):** benchmark comparativo su **Meshy v6 Multi-View** (`--engine fal-meshy --allow-paid-cloud`) e/o **Rodin Gen-2 / Tripo Multi-View** sugli stessi 4 clay 360° per misurare se l'AI 3D attuale riesce a superare `8/10` sull'identità facciale e sull'anatomia del busto.
-2. **Solo come verifica secondaria su TRELLIS.2:** eventuale test `MV4`/`MV3` a `1536` + multi-seed (bassa probabilità di risolvere da solo la deriva d'identità facciale di DINOv3, ma veloce da verificare se richiesto).
-3. **Pista ibrida (se nessun generatore puro supera `8/10`):** partire dalla migliore base multi-view e rifinire volto, mento, scollatura e farfalle con sculpting digitale (Blender/ZBrush) o pipeline fotogrammetrica/multi-view densa (es. 16–32 viste coerenti) prima di passare a rifinitura base piena + slicing Snapmaker U1.
+### 6. Temi aperti e piste architetturali per il confronto con Astra (Sessione 2 — obiettivo minimo `≥ 8 / 10`)
+
+Obiettivo condiviso: non accontentarsi di un generatore one-shot DINOv3 a scatola chiusa, ma costruire una **pipeline attiva replicabile** che sfrutti davvero i **24 GB VRAM della RTX 3090** per raggiungere fedeltà scultorea `≥ 8–9 / 10` su ritratti e anatomia.
+
+1. **Stadio A — Motori 3D alternativi NON basati solo su cross-attention DINOv3 (compatibili licenza UE):**
+   - **Normal-bridged / surface-first in locale (RTX 3090):** valutare **Hi3DGen** (progettato per geometria ad alta fedeltà tramite *Normal Bridging*: stima prima una normal map ad alta risoluzione e genera la mesh da quella — ideale su render clay grigio opaco dove ogni ombra è pura geometria), oltre a **`--model pixal3d`** (*view-aligned pixel projection*) e **`--model direct3d`** (`Direct3D-V3` sparse surface refinement fino a `1536³`, applicabile anche via `--coarse-mesh` sopra una mesh multi-view; entrambi già presenti nel binario `trellis-cli.exe`, richiedono download pesi con consenso). *(Hunyuan3D 2.0/2.1 resta escluso in UE per restrizione territoriale della licenza Community.)*
+   - **Cloud frontier Multi-View (opt-in a pagamento):** benchmark comparativo su **Rodin Gen-2 / Tripo / Meshy v6 Multi-View** (`--engine fal-meshy --allow-paid-cloud`) sugli stessi 4 clay 360° per misurare il tetto attuale di mercato su volto, mento e seno.
+2. **Stadio B — Raffinazione Attiva su RTX 3090 (24 GB VRAM):**
+   - **Differentiable Inverse Rendering / Normal-Guided Sculpting (PyTorch + `nvdiffrast` / PyTorch3D):** partire dalla migliore mesh 360°, stimare mappe di normali ad alta definizione (`StableNormal` / `Marigold`) sulle 4 viste clay e ottimizzare direttamente i vertici via discesa del gradiente (loss su silhouette + normali + shading clay diffuso + regolarizzazione Laplaciana/ARAP) per vincolare fisicamente volto, inclinazione del mento, tensione del collo e scollatura del seno ai pixel reali.
+   - **Alternativa Multi-Vista Densa (12–16 viste orbitali coerenti + ricostruzione neurale):** se il generatore 2D riesce a produrre 12–16 viste coerenti ogni 22–30° (più anello dall'alto), ricostruire la scultura via **2D Gaussian Splatting / NeuS2** (triangolazione geometrica reale, azzerando le allucinazioni sul volto).
+3. **Stadio C — Ritocco chirurgico in Blender headless (`bpy`) in loop visivo (`overlay diff`) & preparazione FDM:**
+   - Allineamento camera su `front.jpg` / `right.jpg` / `left.jpg` con controllo visivo in trasparenza (*overlay diff*) per rifiniture mirate (angolo testa/mento, scollatura e rilievo anatomico del seno sinistro).
+   - Strategia **busto `input_clean` al massimo dettaglio + 5 farfalle dedicate** generate da heightmap/curve ad alta incisione (spessore garantito `≥ 1,0–1,2 mm` per ugello `0,4 mm`, doratura pulita sul tavolo o unione booleana).
+   - Chiusura del fondo cavo (`47 mm²`) mediante piedistallo circolare pieno tornito via booleana (`bed_contact_area_mm2 ≥ 3000 mm²`) prima di `.3mf` e slicing Qualità Galleria su Snapmaker U1.
+4. *(Solo verifica secondaria)*: eventuale test TRELLIS.2 `MV4`/`MV3` a `1536` + multi-seed (bassa probabilità di superare da solo il muro `8/10` sull'identità facciale DINOv3).
 
 ---
 
