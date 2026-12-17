@@ -63,8 +63,14 @@ def _summary(mesh: trimesh.Trimesh) -> dict[str, Any]:
 def _bodies(mesh: trimesh.Trimesh, *, repair: bool) -> list[trimesh.Trimesh]:
     """Keep inner shells of hollow solids with their outer wall."""
     if repair:
-        mesh.update_faces(mesh.unique_faces() & mesh.nondegenerate_faces())
-        mesh.remove_unreferenced_vertices()
+        mask = mesh.unique_faces() & mesh.nondegenerate_faces()
+        if not bool(mask.all()):
+            cleaned = mesh.copy()
+            cleaned.update_faces(mask)
+            cleaned.remove_unreferenced_vertices()
+            # Never punch a hole into an already-watertight mesh by dropping a sliver triangle.
+            if cleaned.is_watertight or not mesh.is_watertight:
+                mesh = cleaned
     shells = mesh.split(only_watertight=False, repair=False)
     if not len(shells):
         raise ValueError("No non-degenerate triangles remain")
@@ -172,12 +178,45 @@ def _check_path(output: Path, *inputs: Path) -> None:
         raise ValueError("Output must be different from all source files")
 
 
+def _separate_stl_pinches(mesh: trimesh.Trimesh) -> trimesh.Trimesh | None:
+    """Resolve float32 STL vertex merges that create 4-face pinch edges on a valid solid."""
+    import manifold3d as md
+
+    solid = md.Manifold(md.Mesh(
+        vert_properties=np.ascontiguousarray(mesh.vertices, dtype=np.float32),
+        tri_verts=np.ascontiguousarray(mesh.faces, dtype=np.uint32),
+    ))
+    if solid.status() != md.Error.NoError or solid.is_empty():
+        return None
+    raw = solid.to_mesh()
+    v = np.array(raw.vert_properties[:, :3], dtype=np.float64)
+    f = np.array(raw.tri_verts, dtype=np.int64)
+    if len(v) == 0:
+        return None
+    fixed = trimesh.Trimesh(v, f, process=False)
+    max_ext = float(np.max(fixed.extents))
+    if max_ext <= 0:
+        return None
+    quant = np.round(v / max_ext, 5)
+    _, inv, counts = np.unique(quant, axis=0, return_inverse=True, return_counts=True)
+    dup = counts[inv] > 1
+    if not np.any(dup):
+        return None
+    v[dup] -= fixed.vertex_normals[dup] * (max_ext * 1e-4)
+    return trimesh.Trimesh(v, f, process=False)
+
+
 def _export(mesh: trimesh.Trimesh, output: Path, *inputs: Path) -> dict:
     _check_path(output, *inputs)
     data = trimesh.exchange.stl.export_stl(mesh)
     # STL quantizes vertices to float32. Validate that the actual file still
     # forms a solid, especially around thin details and coplanar interfaces.
     stored = trimesh.load_mesh(io.BytesIO(data), file_type="stl")
+    if not stored.is_volume and mesh.is_volume:
+        separated = _separate_stl_pinches(stored)
+        if separated is not None:
+            data = trimesh.exchange.stl.export_stl(separated)
+            stored = trimesh.load_mesh(io.BytesIO(data), file_type="stl")
     _solid(stored)
     output.parent.mkdir(exist_ok=True, parents=True)
     output.write_bytes(data)

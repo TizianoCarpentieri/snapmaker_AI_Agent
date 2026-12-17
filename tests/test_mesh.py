@@ -51,6 +51,32 @@ def test_repair_small_hole_and_scale_to_longest_axis(tmp_path, capsys):
     assert info["volume_mm3"] == pytest.approx(48000)
 
 
+def test_repair_keeps_watertight_mesh_with_sliver_triangle(tmp_path, capsys):
+    # A watertight box where one face is subdivided with an almost-collinear sliver triangle.
+    box = trimesh.creation.box(extents=[20, 20, 20])
+    v = box.vertices.tolist()
+    f = box.faces.tolist()
+    i0, i1, i2 = f[0]
+    mid = ((np.array(v[i0]) + np.array(v[i1])) / 2.0 + np.array([0.0, 0.0, 1e-12])).tolist()
+    im = len(v)
+    v.append(mid)
+    f[0] = [i0, im, i2]
+    f.append([im, i1, i2])
+    # Also split the opposite neighbor sharing edge (i1, i0) to stay strictly watertight.
+    for idx, tri in enumerate(f):
+        if idx > 0 and i1 in tri and i0 in tri and i2 not in tri:
+            other = [k for k in tri if k not in (i0, i1)][0]
+            f[idx] = [i1, im, other]
+            f.append([im, i0, other])
+            break
+    sliver = trimesh.Trimesh(v, f, process=False)
+    assert sliver.is_watertight
+    src, out = tmp_path / "sliver.stl", tmp_path / "clean.stl"
+    sliver.export(src)
+    info = _run(capsys, "repair", src, "--height-mm", 40, "-o", out)
+    assert info["watertight"]
+
+
 def test_cut_is_capped_and_not_just_translated(tmp_path, capsys):
     src = tmp_path / "box.stl"
     trimesh.creation.box([10, 10, 10]).apply_translation([0, 0, 17]).export(src)

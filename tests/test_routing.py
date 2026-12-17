@@ -117,6 +117,54 @@ def test_trellis_flags_and_version_probe(tmp_path, monkeypatch):
         assert cmd[1:3] == ["front.png", "raw.glb"]
         assert [cmd[i + 1] for i, flag in enumerate(cmd) if flag == "--view"] == [
             "right.png:90", "back.png:180", "left.png:270"][:count - 1]
+    cmd_post = trellis.command(exe, tmp_path, ["front.png"], 512, 42, dump_post="raw.post")
+    assert cmd_post[-2:] == ["--dump-post", "raw.post"]
+
+
+def test_trellis_post_to_glb_preserves_z_up_coordinates(tmp_path):
+    import struct
+    import numpy as np
+    from u1tools.mesh import load_mesh
+
+    box = trimesh.creation.box([0.2, 0.4, 0.8])
+    post = tmp_path / "raw.post"
+    glb = tmp_path / "raw.glb"
+    verts = np.asarray(box.vertices, dtype="<f4")
+    faces = np.asarray(box.faces, dtype="<i4")
+    with post.open("wb") as stream:
+        stream.write(struct.pack("<4i", len(verts), len(faces), 0, 512))
+        stream.write(verts.tobytes())
+        stream.write(faces.tobytes())
+    info = trellis.post_to_glb(post, glb)
+    assert info["vertices"] == len(verts) and info["faces"] == len(faces)
+    reloaded = load_mesh(glb)
+    assert reloaded.is_watertight
+    assert np.allclose(reloaded.extents, [200.0, 400.0, 800.0], atol=1e-3)
+
+
+def test_trellis_post_to_glb_separates_pinch_edges_for_stl(tmp_path):
+    import struct
+    import numpy as np
+    from u1tools.mesh import process_photo
+
+    # Two cubes sharing an edge (non-manifold 4-face pinch edge typical of Dual Contouring).
+    a = trimesh.creation.box([0.2, 0.2, 0.2]).apply_translation([-0.1, -0.1, 0.0])
+    b = trimesh.creation.box([0.2, 0.2, 0.2]).apply_translation([0.1, 0.1, 0.0])
+    merged = trimesh.util.concatenate([a, b])
+    merged.merge_vertices()
+    assert not merged.is_watertight
+    post = tmp_path / "pinch.post"
+    glb = tmp_path / "pinch.glb"
+    verts = np.asarray(merged.vertices, dtype="<f4")
+    faces = np.asarray(merged.faces, dtype="<i4")
+    with post.open("wb") as stream:
+        stream.write(struct.pack("<4i", len(verts), len(faces), 0, 512))
+        stream.write(verts.tobytes())
+        stream.write(faces.tobytes())
+    trellis.post_to_glb(post, glb)
+    out = tmp_path / "pinch.stl"
+    res = process_photo(glb, out, height_mm=50.0, cut_mm=0.6, keep_parts=True)
+    assert res["ok"] and res["watertight"]
 
 
 def test_download_hash_verification_and_cache(tmp_path, monkeypatch):

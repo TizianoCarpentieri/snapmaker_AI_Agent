@@ -239,7 +239,7 @@ def install_slicer_mac(slicer_type: str, dest_dir: Path) -> Path:
 def install_slicer_win(slicer_type: str, dest_dir: Path) -> Path:
     if slicer_type == "snapmaker-orca":
         urls = resolve_github_release_urls(SNAPMAKER_ORCA_REPO, ("win", "portable", ".zip"), SNAPMAKER_ORCA_FALLBACK_WIN)
-        names = ("Snapmaker_Orca.exe", "orca-slicer.exe", "OrcaSlicer.exe")
+        names = ("Snapmaker_Orca.exe", "snapmaker-orca.exe", "orca-slicer.exe", "OrcaSlicer.exe")
     else:
         urls = resolve_github_release_urls(ORCASLICER_REPO, ("win", "portable", ".zip"))
         names = ("orca-slicer.exe", "OrcaSlicer.exe")
@@ -315,15 +315,17 @@ def detect_slicers(apps: Path | None = None) -> dict[str, Path]:
 
     specs: dict[str, tuple[tuple[str, ...], list[Path], tuple[str, ...]]] = {
         "snapmaker-orca": (
-            ("Snapmaker_Orca", "Snapmaker_Orca.exe"),
+            ("Snapmaker_Orca", "snapmaker-orca", "Snapmaker_Orca.exe", "snapmaker-orca.exe"),
             [
                 Path("/Applications/Snapmaker Orca.app/Contents/MacOS/Snapmaker_Orca"),
                 home / "Applications/Snapmaker Orca.app/Contents/MacOS/Snapmaker_Orca",
                 apps / "Snapmaker Orca.app" / "Contents" / "MacOS" / "Snapmaker_Orca",
                 pf / "Snapmaker Orca" / "Snapmaker_Orca.exe",
+                pf / "Snapmaker Orca" / "snapmaker-orca.exe",
                 local / "Programs" / "Snapmaker Orca" / "Snapmaker_Orca.exe",
+                local / "Programs" / "Snapmaker Orca" / "snapmaker-orca.exe",
             ],
-            ("Snapmaker_Orca.exe",),
+            ("Snapmaker_Orca.exe", "snapmaker-orca.exe"),
         ),
         "orcaslicer": (
             ("orca-slicer", "orcaslicer", "OrcaSlicer", "orca-slicer.exe", "OrcaSlicer.exe"),

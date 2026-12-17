@@ -10,6 +10,43 @@ Piano passo-passo verificato sulle documentazioni ufficiali (**Microsoft TRELLIS
 
 ---
 
+## Diario di Collaudo & Lezioni Apprese — Sessione 1 (2026-12-17, RTX 3090)
+
+### 1. Ambiente verificato (100% operativo)
+- **GPU:** NVIDIA GeForce RTX 3090 24 GB VRAM (driver `610.88`), CUDA Toolkit `13.5` (`V13.5.79`), VS 2022 BuildTools `17.14.47`.
+- **Binari & pesi:** `trellis-cli.exe` multi-view (`6b9d57fb`, SM 86, `--view`, `--dump-post`), 7 GGUF `b351a711f70f` (10,35 GB), Snapmaker Orca v2.4.2 (`snapmaker-orca.exe`), profili flattened Snapmaker U1.
+
+### 2. Risultati reali Marcia 1 — Single-View (`seed 42`, `150 mm`, `--keep-parts`)
+
+| Run | Risoluzione | Tempo GPU (`trellis-cli`) | Tempo totale (`u1 photo`) | Facce raw DC → STL finale | `edge_p99` | Esito visivo & note |
+| --- | --- | --- | --- | --- | --- | --- |
+| `run_SV_bf_512` | `512` | `49,6 s` | `110,2 s` | `4,91M → 1,53M` | — | Silhouette base riconoscibile; retro/calotta inventati; incavo alla base con `--cut-mm 0.6` (`min_wall` a `Z=0`). |
+| `run_SV_bf_1024_s42` | `1024` | `~160 s` | `249,3 s` | `19,52M → 1,32M` | `2,77 mm` | Più nitido ma **5ª farfalla sul petto quasi scomparsa**; calotta superiore "calva" dietro l'onda frontale; pelle sfaccettata. |
+| `run_SV_bf_1536_s42` | `1536` | `541,5 s` (`40.560` tok) | `~10 min` | `45,31M → 1,69M` | `2,66 mm` | Nessun OOM; tutte e **5 le farfalle** presenti con nervature, ma volto/collo/anatomia completamente diversi e pelle sfaccettata. |
+| `run_SV_clean_1024_s42` | `1024` | `143,0 s` (`13.009` tok) | `~3,5 min` | `15,16M → 1,00M` | `2,86 mm` | Niente calotta "calva", ma stessa deriva di identità facciale e pelle sfaccettata. |
+| `run_SV_clean_1536_s42` | `1536` | `359,7 s` (`31.196` tok) | `~7 min` | `34,22M → 1,01M` | `2,91 mm` | Nessun OOM; identità del volto e direzione del collo comunque lontane dal riferimento. |
+
+### 3. Verdetto estetico onesto: **4 / 10 (FALLIMENTO SU SOMIGLIANZA RITRATTO)**
+- Giudizio dell'utente sulle preview Single-View: *"sembra una persona diversa. La direzione del collo è diversa. Le labbra, il seno, gli occhi... tutto diverso... solo vagamente la forma ci sta."*
+- **4 cause radice individuate:**
+  1. **Limite strutturale di TRELLIS.2 Single-View sui ritratti:** condiziona solo su token semantici **DINOv3** (nessuna proiezione pixel view-aligned) e senza viste laterali re-immagina volto, naso, labbra, palpebre, inclinazione del collo e proporzioni del décolleté.
+  2. **Sfaccettatura della pelle da `manifold3d.simplify()` (`edge_p99 = 2,7–2,9 mm`):** errore nostro nel post-processing rapido in `trellis.py` — `manifold3d.simplify` è un edge-collapse greedy non curvatura-pesato che trasforma fronte/guance/spalle in faccette piatte da ~3 mm. Va sostituito con la **QEM nativa C++ (`trellis::decimate_qem` / target `post-replay`)**.
+  3. **Blur di `0,30 mm` da `--band` auto (`2` a `1024`, `3` a `1536`):** `trellis-cli` imposta `eps = 0,001965` identico al `512` per evitare speckle PBR (che non usiamo), smussando palpebre, labbra, rose e ali → nei prossimi test forzare **`--band 1`**.
+  4. **Marcia 2 `--multiview` (`MV3` / `MV4`) non ancora eseguita:** tutti e 5 i run sopra usavano 1 sola vista frontale.
+
+### 4. Bug infrastrutturali risolti nel toolkit durante questa sessione
+- `trellis-cli --no-texture` saltava il remesh C++ producendo 157.532 frammenti non-watertight → agganciato `--dump-post` (`remesh_narrow_band_dc`) + rimozione micro-bolle interne (`volume <= 0`) + separazione micrometrica pinch-edge per round-trip float32 STL (`trellis.py` + `mesh.py`).
+- Guard watertight in `mesh.py:_bodies` per impedire che la rimozione di 1 triangolo sliver buchi una mesh densa già chiusa.
+- Rilevamento automatico `snapmaker-orca.exe` (`bootstrap.py`, `paths.py`) e iniezione automatica CUDA PATH da registro Windows (`trellis.runtime_env`).
+
+### 5. Prossimi passi pianificati per la Sessione 2 (in ordine di priorità)
+1. **Fix post-processing qualità (`--band 1` + QEM C++ `post-replay` al posto di `manifold3d.simplify`)** + **1 test mirato Marcia 2 `--multiview` (`MV4` / `MV3` a `1024`)** per misurare il vero tetto di TRELLIS.2 multi-vista su collo/profili/volto.
+2. **Se TRELLIS.2 MV resta < 8/10 sul volto:** valutare motori progettati per fedeltà pixel/superficie compatibili con licenza UE:
+   - **Locali su RTX 3090 (già nel binario `trellis-cli.exe`, richiedono download pesi con conferma):** **`--model pixal3d`** (view-aligned pixel projection) e **`--model direct3d`** (`Direct3D-V3` sparse surface refinement, anche su `--coarse-mesh` multi-view). *(Escluso Hunyuan3D 2.0/2.1 per restrizione territoriale UE della licenza Community.)*
+   - **Cloud frontier opt-in (previa conferma costi/upload):** **Meshy v6 Multi-View** (`--engine fal-meshy --allow-paid-cloud`) o **Rodin Gen-2 / Tripo Multi-View** sugli stessi 4 clay 360°.
+
+---
+
 ## Dove dobbiamo arrivare (Obiettivo Finale & Criteri di Successo)
 
 **Traguardo:** produrre una **Scultura Donna Nera e Oro alta `150 mm`** stampata monocolore nero sulla **Snapmaker U1** e dorata a mano sulle farfalle che sia **visivamente uguale o superiore alle foto di riferimento** — sfruttando al massimo i 24 GB della **RTX 3090** (inclusa spinta **`--multiview` a 360°** e test **`1536`**).

@@ -73,9 +73,10 @@ def test_doctor_handles_empty_port_and_accurate_slicing_tier(tmp_path, monkeypat
     monkeypatch.setenv("U1_PROFILE_PATH", str(prof_file))
     monkeypatch.setenv("SNAPMAKER_U1_PORT", "")
     monkeypatch.setenv("PRINTER_PORT", "")
-    monkeypatch.delenv("U1_ORCA_MACHINE", raising=False)
-    monkeypatch.delenv("U1_ORCA_PROCESS", raising=False)
-    monkeypatch.delenv("U1_ORCA_FILAMENT", raising=False)
+    # Set empty strings instead of deleting so load_dotenv(ROOT) does not reload a developer's local .env.
+    monkeypatch.setenv("U1_ORCA_MACHINE", "")
+    monkeypatch.setenv("U1_ORCA_PROCESS", "")
+    monkeypatch.setenv("U1_ORCA_FILAMENT", "")
 
     # Even if a fake slicer binary exists, tiers.slicing MUST be False without flattened profiles!
     fake_slicer = tmp_path / "orca-slicer.exe"

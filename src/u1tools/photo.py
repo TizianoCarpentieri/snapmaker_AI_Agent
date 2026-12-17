@@ -45,6 +45,7 @@ def _prepare(path: Path, dest: Path | None = None) -> str:
 def _generate(args, root: Path, job: Path, images: list[str]) -> None:
     env = root / ".venv-ai3d"
     cloud = args.engine == "fal-meshy"
+    use_post = False
     if cloud:
         if not args.allow_paid_cloud:
             raise ValueError("Cloud generation requires --allow-paid-cloud.")
@@ -54,17 +55,30 @@ def _generate(args, root: Path, job: Path, images: list[str]) -> None:
         exe = trellis.binary(env)
         if not exe:
             raise ValueError("Missing trellis-cli. Run u1 setup-pack ai3d-local.")
-        command = trellis.command(exe, env, images, args.resolution, args.seed)
+        info = trellis.probe(exe)
+        use_post = bool(info.get("dump_post"))
+        command = trellis.command(exe, env, images, args.resolution, args.seed,
+                                  dump_post="raw.post" if use_post else None)
     child_env = {k: v for k, v in os.environ.items()
                  if k.upper() not in {"PRINTER_API_KEY", "SNAPMAKER_U1_API_KEY", "FAL_KEY", "PYTHONPATH"}}
     if cloud:
         child_env["FAL_KEY"] = os.environ["FAL_KEY"]
+    else:
+        child_env = trellis.runtime_env(child_env)
     try:
         proc = subprocess.run(command, cwd=job, stdout=sys.stderr, env=child_env,
                               timeout=1500 if cloud else 7200)
     except subprocess.TimeoutExpired as exc:
         raise ValueError("Engine timed out. Check fal history before any paid retry." if cloud
                          else "Local generation timed out. Check VRAM and try --resolution 512.") from exc
+    if use_post:
+        post_file = job / "raw.post"
+        if proc.returncode or not post_file.is_file():
+            raise ValueError("Local engine failed. Check stderr, GPU driver, VRAM and weights.")
+        try:
+            trellis.post_to_glb(post_file, job / "raw.glb")
+        finally:
+            post_file.unlink(missing_ok=True)
     if proc.returncode or not (job / "raw.glb").is_file():
         raise ValueError("Cloud worker failed. Check stderr and fal history before retrying." if cloud
                          else "Local engine failed. Check stderr, GPU driver, VRAM and weights.")

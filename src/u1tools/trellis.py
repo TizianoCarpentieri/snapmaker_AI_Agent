@@ -124,16 +124,52 @@ def binary(env: Path) -> Path | None:
     return next((env / ("runtime-" + RELEASE)).rglob(EXE), None)
 
 
+def runtime_env(base: dict[str, str] | None = None) -> dict[str, str]:
+    """Ensure Windows child processes see installed CUDA runtime DLLs even in stale shells."""
+    env = dict(os.environ if base is None else base)
+    if os.name != "nt":
+        return env
+    current = env.get("PATH", "")
+    existing = {p.strip().rstrip("\\").lower() for p in current.split(";") if p.strip()}
+    extras: list[str] = []
+
+    def _add(path: str) -> None:
+        cleaned = path.strip().rstrip("\\")
+        if cleaned and cleaned.lower() not in existing and Path(cleaned).is_dir():
+            extras.append(cleaned)
+            existing.add(cleaned.lower())
+
+    cuda_path = env.get("CUDA_PATH", "").strip()
+    if cuda_path:
+        _add(str(Path(cuda_path) / "bin" / "x64"))
+        _add(str(Path(cuda_path) / "bin"))
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                            r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment") as key:
+            machine_path, _ = winreg.QueryValueEx(key, "Path")
+        for entry in str(machine_path).split(";"):
+            if "cuda" in entry.lower():
+                _add(entry)
+    except OSError:
+        pass
+    if extras:
+        env["PATH"] = ";".join(extras) + (";" + current if current else "")
+    return env
+
+
 def probe(executable: Path | None) -> dict:
-    info = {"path": str(executable) if executable else None, "ok": False, "multiview": False}
+    info = {"path": str(executable) if executable else None, "ok": False, "multiview": False, "dump_post": False}
     if not executable or not executable.is_file():
         return info
     try:
         proc = subprocess.run([str(executable), "--help"], capture_output=True, timeout=15,
-                              text=True, errors="replace")
+                              text=True, errors="replace", env=runtime_env())
         help_text = proc.stdout + proc.stderr
         info.update(ok=proc.returncode == 0 and "--no-texture" in help_text and "--require-gpu" in help_text,
-                    multiview="--view " in help_text)
+                    multiview="--view " in help_text,
+                    dump_post="--dump-post " in help_text)
     except (OSError, subprocess.TimeoutExpired):
         pass
     return info
@@ -155,10 +191,89 @@ def install(env: Path, multiview: bool) -> dict:
     return info
 
 
-def command(executable: Path, env: Path, images: list[str], resolution: int, seed: int) -> list[str]:
+def command(executable: Path, env: Path, images: list[str], resolution: int, seed: int,
+            *, dump_post: str | None = None) -> list[str]:
     # Relative PNG names avoid Windows drive letters in the PATH:AZ syntax.
     args = [str(executable), images[0], "raw.glb", "--models", str(weights_dir(env)),
             "--no-texture", "--require-gpu", "--res", str(resolution), "--seed", str(seed)]
     for index, image in enumerate(images[1:], 1):
         args += ["--view", f"{image}:{index * 90}"]
+    # NOTE (2026-12-17 RTX 3090 field test): trellis-cli defaults --band to res/512 (2 @1024, 3 @1536),
+    # which keeps eps=0.001965 (~0.30 mm @150 mm) and blunts fine relief in --no-texture mode.
+    # Next quality iteration should evaluate explicit --band 1 + native C++ QEM (post-replay).
+    if dump_post:
+        args += ["--dump-post", dump_post]
     return args
+
+
+def post_to_glb(post_path: Path, glb_path: Path) -> dict:
+    """Convert a trellis-cli --dump-post binary mesh (narrow-band DC remeshed, Z-up) to watertight glTF Y-up GLB."""
+    import struct
+    import manifold3d as md
+    import numpy as np
+    import trimesh
+
+    with post_path.open("rb") as stream:
+        header = stream.read(16)
+        if len(header) != 16:
+            raise ValueError(f"Truncated trellis post dump: {post_path.name}")
+        num_verts, num_faces, _num_pbr, res = struct.unpack("<4i", header)
+        if num_verts <= 0 or num_faces <= 0:
+            raise ValueError(f"Empty remeshed geometry in {post_path.name} (V={num_verts}, F={num_faces})")
+        verts = np.fromfile(stream, dtype="<f4", count=num_verts * 3)
+        faces = np.fromfile(stream, dtype="<i4", count=num_faces * 3)
+    if verts.size != num_verts * 3 or faces.size != num_faces * 3:
+        raise ValueError(f"Incomplete vertex/face payload in {post_path.name}")
+    verts = verts.reshape(num_verts, 3)
+    faces = faces.reshape(num_faces, 3)
+
+    # Dual Contouring (remesh_narrow_band_dc) emits a closed, consistently wound mesh that can
+    # contain diagonal 4-way pinch edges and microscopic trapped interior bubbles. Passing it
+    # through manifold3d resolves pinch edges into a strict 2-manifold solid in C++.
+    solid = md.Manifold(md.Mesh(
+        vert_properties=np.ascontiguousarray(verts, dtype=np.float32),
+        tri_verts=np.ascontiguousarray(faces, dtype=np.uint32),
+    ))
+    if solid.status() == md.Error.NoError and not solid.is_empty():
+        if solid.num_tri() > 600_000:
+            max_ext = float(np.max(verts.max(axis=0) - verts.min(axis=0)))
+            # KNOWN LIMITATION (2026-12-17 RTX 3090 field test): manifold3d.simplify() is a greedy
+            # chord-tolerance collapse, not curvature-weighted QEM. At 0.00035 it produced flat
+            # skin facets up to ~2.9 mm (edge_p99) on smooth portraits. Replace with trellis.cpp
+            # native C++ decimate_qem (post-replay) before producing final sculpture prints.
+            solid = solid.simplify(max_ext * 0.00035)
+        raw = solid.to_mesh()
+        v = np.array(raw.vert_properties[:, :3], dtype=np.float64)
+        f = np.array(raw.tri_verts, dtype=np.int64)
+        clean = trimesh.Trimesh(v, f, process=False)
+        # Separate duplicate-XYZ pinch vertices split by manifold3d by ~0.005% of extent
+        # (~0.0075 mm on a 150 mm sculpture) along their inward manifold normal so later
+        # vertex welding / float32 STL serialization never re-creates non-manifold pinch edges.
+        if len(v) > 0:
+            max_ext = float(np.max(v.max(axis=0) - v.min(axis=0)))
+            if max_ext > 0:
+                quant = np.round(v / max_ext, 5)
+                _, inv, counts = np.unique(quant, axis=0, return_inverse=True, return_counts=True)
+                dup = counts[inv] > 1
+                if np.any(dup):
+                    v[dup] -= clean.vertex_normals[dup] * (max_ext * 5e-5)
+                    clean = trimesh.Trimesh(v, f, process=False)
+        shells = clean.split(only_watertight=False, repair=False)
+        # Drop negative-volume trapped DC air bubbles and sub-voxel pinch-split specks while
+        # preserving every real exterior body (wings, detached parts) for --keep-parts.
+        positive = [s for s in shells if s.is_watertight and s.volume > 0]
+        if positive:
+            max_vol = max(float(s.volume) for s in positive)
+            kept = [s for s in positive if float(s.volume) >= max_vol * 1e-5 or len(s.faces) >= 200]
+            clean = trimesh.util.concatenate(kept or [max(positive, key=lambda s: float(s.volume))])
+        verts = np.asarray(clean.vertices, dtype=np.float32)
+        faces = np.asarray(clean.faces, dtype=np.int32)
+
+    # Match trellis.cpp write_glb axis rotation: TRELLIS Z-up (x, y, z) -> glTF Y-up (x, z, -y).
+    pos = np.empty_like(verts)
+    pos[:, 0] = verts[:, 0]
+    pos[:, 1] = verts[:, 2]
+    pos[:, 2] = -verts[:, 1]
+    mesh = trimesh.Trimesh(vertices=pos, faces=faces, process=False)
+    mesh.export(glb_path, file_type="glb")
+    return {"vertices": int(len(verts)), "faces": int(len(faces)), "res": res}
