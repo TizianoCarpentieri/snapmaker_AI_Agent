@@ -37,6 +37,12 @@ All routes converge on `preview → dfam → visual approval → handoff`. Level
 | [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | Environment requirements, tiers, on-demand packs, and RTX 3090 replication details |
 | [docs/SCEGLI_PYTHON.md](docs/SCEGLI_PYTHON.md) | Plain-language VS Code Python interpreter guide (Italian) |
 
+## Active quality benchmark / case study (branch-only)
+
+| File | Scope |
+| --- | --- |
+| [models/donna_nera_oro/PIANO_DONNA_NERA_ORO.md](models/donna_nera_oro/PIANO_DONNA_NERA_ORO.md) | Dedicated figurative sculpture benchmark on `feature/artwork-pipeline`: target quality standard, RTX 3090 test runs, user evaluation log, and next-step strategy (remove from tracking before merging to `main` if keeping the public repo case-free) |
+
 ## Hardware profiles & printer knowledge (`printers/`)
 
 | File | Scope |
