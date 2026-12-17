@@ -6,7 +6,7 @@ Piano passo-passo verificato sulle documentazioni ufficiali (**Microsoft TRELLIS
 > Dopo `git pull`, chiedi al tuo agente:
 > *"Leggi `AGENTS.md`, `PROJECT_INDEX.md` e `models/donna_nera_oro/PIANO_DONNA_NERA_ORO.md`. Verifica il PC (`u1 doctor` e `u1 route photo --views 3 --need-slice`), dimmi cosa manca prima di installare qualsiasi cosa e guidami fino al `.3mf` definitivo ad altissima qualità."*
 
-> **Nota Git temporanea:** questi 5 input clay e questo piano sono tracciati temporaneamente sul branch `feature/artwork-pipeline` per trovarli subito con `git pull` sulla RTX 3090. Le cartelle `run_*`, i `.glb`, `.stl`, `.3mf` e `.gcode` generati restano esclusi da `.gitignore`. Prima di un eventuale merge su `main`, rimuovere `models/donna_nera_oro/` dal tracking se si vuole mantenere la repo pubblica priva di casi personali.
+> **Nota Git temporanea:** tutti gli 8 input clay (entrambi i set 360°) e questo piano sono tracciati temporaneamente sul branch `feature/artwork-pipeline` per trovarli subito con `git pull` sulla RTX 3090. Le cartelle `run_*`, i `.glb`, `.stl`, `.3mf` e `.gcode` generati restano esclusi da `.gitignore`. Prima di un eventuale merge su `main`, rimuovere `models/donna_nera_oro/` dal tracking se si vuole mantenere la repo pubblica priva di casi personali.
 
 ---
 
@@ -28,27 +28,29 @@ Il lavoro è **COMPLETATO** solo quando supera tutti e 4 questi gate oggettivi:
 
 ---
 
-## 0. Inventario Asset Pronti (`1024×1024` RGB, argilla grigia su `#FFFFFF`)
+## 0. Inventario Asset Pronti (8/8 — entrambi i set 360° completi, `1024×1024` RGB su `#FFFFFF`)
 
 ```text
 models/donna_nera_oro/
 ├── PIANO_DONNA_NERA_ORO.md
-├── input_clean/                # Busto pulito SENZA farfalle (set 360° già completo!)
+├── input_clean/                # Busto pulito SENZA farfalle (set 360° completo)
 │   ├── front.jpg               # 0°   — 1024×1024
 │   ├── right.jpg               # 90°  — 1024×1024 (camera lato destro osservatore)
 │   ├── back.jpg                # 180° — 1024×1024 (retro completo, chignon a dx)
 │   └── left.jpg                # 270° — 1024×1024 (lato sinistro, leggero 3/4 ~30°)
-└── input_butterflies/          # Busto CON le 5 farfalle scolpite
-    ├── front.jpg               # 0°   — 1024×1024 (pronto!)
-    ├── right.jpg               # 90°  — da aggiungere con prompt Appendice A per --multiview
-    ├── back.jpg                # 180° — da aggiungere con prompt Appendice A per --multiview
-    └── left.jpg                # 270° — da aggiungere con prompt Appendice A per --multiview
+└── input_butterflies/          # Busto CON le 5 farfalle scolpite (set 360° completo)
+    ├── front.jpg               # 0°   — 1024×1024
+    ├── right.jpg               # 90°  — 1024×1024 (tutte e 5 le farfalle coerenti)
+    ├── back.jpg                # 180° — 1024×1024 (bordo farfalla alta a sx coerente)
+    └── left.jpg                # 270° — 1024×1024 (3 farfalle lato sx perfette)
 ```
 
 **Verifica convenzione azimuth ufficiale (`pwilkin/trellis.cpp` / `u1 photo`):**
-`u1 photo front right back [left]` mappa esattamente `front=0°`, `right=90°` (camera a destra dell'osservatore), `back=180°`, `left=270°` (camera a sinistra dell'osservatore). L'ordine dei file in `input_clean/` combacia al 100%.
+`u1 photo front right back [left]` mappa esattamente `front=0°`, `right=90°` (camera a destra dell'osservatore), `back=180°`, `left=270°` (camera a sinistra dell'osservatore). Entrambi i set (`input_clean/` e `input_butterflies/`) sono allineati al 100% con questo ordine e pixel-locked tra loro.
 
-> **Nota tecnica su `left.jpg`:** è leggermente ruotata (~30° verso il fronte rispetto a un 270° puro). In `--multiview`, esegui **sempre** sia **3 viste (`front right back`)** sia **4 viste (`front right back left`)** e tieni la mesh più nitida su orecchio e petto.
+### Controllo qualità multi-vista già eseguito (cosa controllare nelle preview 3D)
+1. **Angolo di `left.jpg` (`270°`) in entrambi i set:** è leggermente ruotata (~30° verso il fronte rispetto a un 270° puro). In più, in `input_butterflies/left.jpg` non sporge il bordo della farfalla sulla spalla opposta (visibile invece in `front.jpg` e `right.jpg`). **Azione:** in `--multiview` confronta sempre **3 viste (`front right back`)** vs **4 viste (`front right back left`)** per verificare se `MV3` tiene più pulita la spalla opposta o se `MV4` vince sulle 3 farfalle del lato sinistro.
+2. **Farfalla tempia destra (alta a dx in `front.jpg` / alta a sx in `back.jpg`):** in `front.jpg` sporge di taglio, in `right.jpg` è leggermente più adagiata sui capelli, in `back.jpg` sporge verso l'alto in modo più pronunciato (come nella foto originale). **Azione:** ispeziona con attenzione quella zona su `preview/rear.png` e `preview/right.png` — se il multi-view la impasta o la sdoppia, puoi riprovare `MV3` o fare un singolo re-roll di `back.jpg`/`right.jpg`.
 
 ---
 
@@ -161,7 +163,7 @@ python scripts/u1 photo `
   -d models/donna_nera_oro/run_MV4_clean_1024_s42 --height-mm 150 --resolution 1024 --seed 42 --keep-parts
 ```
 
-### Step 3C — Generazioni Multi-View sul set `input_butterflies` (dopo aver aggiunto `right.jpg`, `back.jpg`, `left.jpg` con i prompt in Appendice A)
+### Step 3C — Generazioni Multi-View sul set `input_butterflies` (già pronto a 360°!)
 ```powershell
 # 3 viste CON farfalle (0° / 90° / 180°)
 python scripts/u1 photo `
@@ -257,9 +259,9 @@ python scripts/u1 compare-slices `
 
 ---
 
-## Appendice A — Prompt Nano Banana 3 per completare `input_butterflies/{right,back,left}.jpg` (per `--multiview` completo)
+## Appendice A — Prompt di archivio / eventuale re-roll di `input_butterflies/{right,back,left}.jpg`
 
-Partono **dalle tue viste `input_clean/` già perfette** così busto, scala e inquadratura restano identici al 100%:
+Tutte e 3 le viste sono già state generate e salvate in `input_butterflies/`. Conserviamo qui i prompt usati (partendo da `input_clean/`) nel caso servisse rigenerare una sola vista dopo il test `--multiview` (es. per allineare ancora di più la farfalla sulla tempia destra tra `right.jpg` e `back.jpg`):
 
 - **1) `input_butterflies/right.jpg` (`90°`)** — allega `input_clean/right.jpg` + `input_butterflies/front.jpg` + foto originale `02_scultura_donna_nera_oro_retro.jpg`:
 ```text
