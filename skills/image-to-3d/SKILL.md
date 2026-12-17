@@ -1,0 +1,27 @@
+---
+name: image-to-3d
+description: Ricostruire una scultura da una foto o da tre o quattro viste coerenti, solo geometria, fino alla verifica per stampa FDM.
+---
+
+# Da foto a scultura
+
+Leggi `agent.md`, il profilo e [la procedura comune](../u1-pipeline/SKILL.md). Chiedi l'altezza finale in mm e quali dettagli sono essenziali. Un'immagine non determina le quote né il retro. Per accoppiamenti meccanici usa il CAD.
+
+1. Preferisci luce diffusa, soggetto intero, sfondo semplice, ottica e distanza costanti. Usa una foto oppure **fronte, destra, retro, eventuale sinistra**, a intervalli di 90° rispetto all'osservatore frontale. Mai collage o pose diverse. Una maschera PNG con trasparenza reale conserva il controllo sui contorni.
+2. Verifica `u1 doctor` e `u1 route photo --views 3`. Per TRELLIS.2 usa `u1 setup-pack ai3d-local` per una foto o `u1 setup-pack ai3d-local --multiview` per più viste. Il secondo compila una revisione specifica, vedi [requisiti](../../docs/REQUIREMENTS.md). Verifica `ai3d_local_multiview`. Se manca, conserva tutte le viste e informa l'utente.
+3. Simula prima con `--dry-run`. Per un concept segui [creating-organic](../creating-organic/SKILL.md). Per ali, dita, corde o inserti usa `--keep-parts`, poi [editing-mesh](../editing-mesh/SKILL.md). Altrimenti resta il corpo maggiore per volume e il rapporto conta le rimozioni. Rivedi sempre ciò che è stato escluso.
+
+```bash
+python scripts/u1 photo front.jpg right.jpg back.jpg -d models/busto --height-mm 140 --keep-parts --dry-run
+python scripts/u1 photo front.jpg right.jpg back.jpg -d models/busto --height-mm 140 --keep-parts
+```
+
+Il motore locale scontorna con BiRefNet se manca l'alpha. Usa 1024 e seed 42 come riferimento, 512 per prove, 1536 solo dopo verifica della memoria. Cambia una variabile per prova e usa cartelle distinte. Il seed aiuta a confrontare, non garantisce identità fra GPU.
+
+**Alternativa a pagamento** su richiesta. Spiega invio dei ritagli a fal.ai/Meshy e costi, verifica condizioni e prezzo, attendi consenso per quel lavoro. Solo allora usa `u1 setup-pack ai3d-cloud`, `FAL_KEY` privata e `--engine fal-meshy --allow-paid-cloud`. Lo scontorno ISNet è locale. Nessun fallback automatico. Se la richiesta si interrompe controlla prima lo storico del fornitore. Non ripetere una spesa alla cieca.
+
+Il comando salva gli ingressi locali e `ai3d/job.json`, conserva `ai3d/raw.glb`, ripara, taglia 0,6 mm alla scala finale (`--cut-mm`), chiude la base a Z=0, scala, esegue `preview` e `dfam`. Se serve correggere il taglio riparti dal GLB con `mesh repair`. Non rigenerare a pagamento. Se fallisce la riparazione mostra il difetto, valuta un remesh esplicito o una nuova ricostruzione.
+
+Con `--keep-parts` e più corpi, `bodies/toolmap.json` conserva le posizioni e assegna inizialmente T0 (Toolhead 1 sulla U1). DfAM verifica anche le parti minute. Se riassegni i materiali ripeti anteprima e verifica sulla mappa aggiornata. Controlla se i dettagli sospesi richiedono incastri o una stampa separata.
+
+Confronta le sette PNG con il riferimento, anche retro, spazi negativi e base. Leggi `dfam.json`, correggi gli errori, esamina gli avvisi e ottieni l'approvazione umana prima di `u1 handoff`. Nessuna stampa automatica.

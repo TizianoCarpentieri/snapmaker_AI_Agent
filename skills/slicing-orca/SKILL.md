@@ -49,3 +49,23 @@ python scripts/u1 check-gcode models/<nome>/slice/part.gcode
 ```
 
 Se la validazione fallisce (`ok: false`): **non modificare mai il G-code a mano**. Correggi i profili/modello e riesegui `u1 slice`, oppure usa la GUI dello slicer.
+
+## Confrontare le varianti dopo lo slicing
+
+Per una sfera decorativa verifica la superficie visibile, l'appoggio e la chiusura della calotta. A parità di diametro, stampante, materiale e finitura, confronta il 5% e il 10% di riempimento. Valuta il guscio allo 0% solo se ogni nuovo strato può appoggiarsi a quello precedente o formare un ponte affidabile. Un'altra prova possibile usa due semisfere cave appoggiate sul bordo. Verifica la giunzione e includi entrambe le metà nel confronto.
+
+Salva le alternative in cartelle distinte. Usa esportazioni complete di un solo piatto per variante. `compare-slices` legge soltanto file già generati dallo slicer, anche `.gcode.3mf`. Esegue i controlli di `check-gcode` sul profilo attivo. Non cambia livelli di autonomia e non invia file.
+
+```bash
+python scripts/u1 compare-slices prova5/part.gcode prova10/part.gcode guscio/part.gcode
+```
+
+Il primo confronto mostra le stime dello slicer in secondi e grammi. Metti per prima la variante di riferimento. Se i dati sono completi e i controlli superati, `delta_vs_first` indica le differenze rispetto a quella variante. Valori negativi indicano un risparmio. Esamina i percorsi strato per strato, le cicatrici dei supporti e i cambi di colore. Chiedi quali versioni rispettano la qualità desiderata. Se l'utente approva visivamente le prime due, ripeti il confronto indicando quei due file con `--approved`.
+
+```bash
+python scripts/u1 compare-slices prova5/part.gcode prova10/part.gcode guscio/part.gcode --approved prova5/part.gcode --approved prova10/part.gcode
+```
+
+In `candidates`, leggi le cause di esclusione in `excluded`. Un file con controlli falliti, senza estrusione rilevata o senza entrambe le stime positive è escluso anche se approvato. Se un controllo fallisce, il comando restituisce un codice di errore. Correggi la variante prima di riutilizzarla.
+
+Tra le opzioni ammesse, `frontier` scarta una variante se un'altra è più veloce senza consumare di più oppure più leggera senza impiegare più tempo. Se resta una sola opzione, `recommendation` ne riporta il percorso. In caso di parità o compromesso mostra all'utente le differenze in minuti e grammi senza scegliere al suo posto. Le stime valgono per i file esaminati. Il consenso alla qualità non autorizza l'avvio di una stampa.

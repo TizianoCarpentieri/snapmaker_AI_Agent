@@ -13,6 +13,18 @@ from u1tools.assemble import assemble, handoff  # noqa: E402
 from u1tools.profile import PrinterProfile  # noqa: E402
 
 
+def test_handoff_prefers_reviewed_toolmap_sibling(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / "parts"
+    source.mkdir()
+    trimesh.creation.box().export(tmp_path / "body.stl")
+    trimesh.creation.icosphere().export(source / "body.stl")
+    toolmap = source / "toolmap.json"
+    toolmap.write_text(json.dumps({"objects": [{"path": "body.stl", "tool": "T0"}]}))
+    result = handoff(toolmap, tmp_path / "out", profile=PrinterProfile())
+    assert result["ok"] and Path(result["stl"]).read_bytes() == (source / "body.stl").read_bytes()
+
+
 def test_assemble_writes_valid_3mf(tmp_path):
     mesh = trimesh.creation.box(extents=(20.0, 10.0, 8.0))
     stl = tmp_path / "box.stl"

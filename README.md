@@ -4,7 +4,7 @@
 
 <p align="center"><img src="https://tizianocarpentieri.github.io/assets/snapmaker-ai-agent-hero.gif" alt="A cyan parametric CAD wireframe crosses a glowing hotend line and is deposited layer by layer onto a 3D print bed, followed by a DfAM laser check." width="760"></p>
 
-An open, harness-agnostic **Agent Toolkit** (CLI + deterministic checks + 9 universal skills + hardware presets) that lets any AI agent turn natural language, photos, or millimeter measurements into **verified parametric CAD and print-ready `.3mf` files**. Born on **Snapmaker U1** and designed to be **fluid across every FDM 3D printer and slicer** — Snapmaker, Bambu Lab, Prusa, Creality, Voron, Elegoo, QIDI, Sovol, Anycubic, Flashforge, and any custom Marlin or Klipper machine.
+An open **Agent Toolkit** with a CLI, 12 universal skills and printer presets. Start with dimensions, an existing mesh, photos or a sculpture concept. Review the geometry and print checks before exporting the `.3mf`. Built for **Snapmaker U1** and adaptable to other FDM printers.
 
 Created by **[Tiziano Carpentieri](https://github.com/TizianoCarpentieri)** · [Website](https://tizianocarpentieri.github.io/snapmaker-ai-agent/) · [LinkedIn](https://www.linkedin.com/in/tiziano-carpentieri-pmroma/) · [MIT license](LICENSE) · [Italiano](#italiano)
 
@@ -26,7 +26,7 @@ Your agent needs shell and local file access (Windows, macOS, or Linux). **No pr
 
 1. **Describe what you need** — plain words, a photo, or a few dimensions. The agent asks one simple question at a time.
 2. **Fluid hardware adaptation** — `u1 discover` detects local slicers and sets up `.u1/profile.json` for your exact bed volume, nozzle diameter, toolheads/AMS, and backend.
-3. **Parametric CAD + previews + DfAM** — generates OpenSCAD (`.scad`) or `build123d` code, compiles STL, renders 4-angle PNG previews, and runs deterministic DfAM checks (watertight mesh, thin walls, overhangs, bed footprint, build volume).
+3. **Choose the source** — use CAD for precise dimensions, CPU mesh edits for STL/OBJ/3MF, or shape-only reconstruction for photos and approved 2D concepts. Inspect previews, walls, overhangs, footprint and build volume.
 4. **Compliant `.3mf` handoff** — packages single or multi-color/multi-part `.3mf` (`#RRGGBB` + `Metadata/model_settings.config`) with a slicer-specific step-by-step guide and opens your slicer (`u1 open`).
 5. **Fail-closed safety** — the AI never invents G-code or raw STL triangles by hand, and no print can ever start without explicit human confirmation.
 
@@ -50,7 +50,7 @@ Your agent needs shell and local file access (Windows, macOS, or Linux). **No pr
 
 | Level | Mode | What runs | Safety boundary |
 | --- | --- | --- | --- |
-| **Level 0** *(default)* | **Slicer-First** | Parametric CAD → 4-view PNG preview → `u1 dfam` → `part.3mf` (single or multi-color) + guide card + `u1 open` | Zero printer IP or API access needed; your official slicer generates all G-code |
+| **Level 0** *(default)* | **Slicer-First** | Geometry → PNG preview → `u1 dfam` → visual approval → `part.3mf` + guide card + `u1 open` | No printer credentials needed. Your slicer generates the G-code. |
 | **Level 1** *(opt-in)* | **Slice + Upload** | Auto-flattens local slicer profiles (`u1 profiles sync`) → CLI `u1 slice` → `u1 check-gcode` → human time/grams summary → LAN upload | Always uploads with `print=false`; rejects wrong nozzles, unsafe temps, NaN, or out-of-bed moves |
 | **Level 2** *(opt-in)* | **Safety Gate** | Everything in Level 1 + deterministic code-level `u1 printer preflight` (G-code check, idle state, filament/nozzle match, fresh bed camera snapshot) | Hard-blocked in Python until human confirms clear bed with exact phrase `START PRINT` / `AVVIA STAMPA` |
 
@@ -78,6 +78,12 @@ python3 scripts/u1 doctor
 
 `scripts/u1` automatically uses `.venv` when present — you do not need to manually activate the virtual environment. Useful bootstrap flags: `--skip-apps` (Python `.venv` only), `--install-slicer snapmaker-orca`, or `--install-slicer orcaslicer`.
 
+### Pick a workflow
+
+Use `python scripts/u1 route cad`, `route mesh`, `route photo --views 3` or `route organic` to check this computer. Install `cad` (build123d) or `mesh-edit` (voxel remeshing) with `python scripts/u1 setup-pack PACK`. Mesh previews and ordinary edits work on CPU. The bootstrap includes no AI runtime or weights.
+
+The optional `ai3d-local` pack uses TRELLIS.2 via trellis.cpp. Multiple views need `--multiview` and a CUDA build toolchain. The separate `ai3d-cloud` pack sends cutouts to fal.ai only with per-job consent and may incur charges. See the [route map](PROJECT_INDEX.md) and [Windows installation and license notes](docs/REQUIREMENTS.md).
+
 ### Quick printer setup & CLI
 
 ```text
@@ -104,7 +110,7 @@ python scripts/u1 printer status|snapshot|upload|preflight|start ...
 
 ## Field status & limits
 
-- **Verified:** 33 automated `pytest` tests across 8 test modules (bootstrap, discovery, DfAM, 3MF assembly, profile flattening, G-code safety validation, backends, and end-to-end CLI flow) plus live Windows 11 / Python 3.12 smoke verification.
+- **Offline verification** covers CAD handoff, mesh operations, preview and DfAM, routing, provider simulations, profile flattening, G-code validation and safety gates. The RTX 3090 runtime, multi-view build, paid service and physical print outcomes still need field tests.
 - **Built first on Snapmaker U1:** Snapmaker U1 hardware rules and multi-toolhead constraints are backed by official Snapmaker documentation and live U1 references.
 - **Open field validation:** Multi-brand presets (`bambu_p1_x1`, `prusa_mk4`, `ender3_v3`, `voron_24_300`, `klipper_generic`, `fdm_generic`) and generic Moonraker discovery are implemented and tested via automated suites; live physical print validation across non-U1 hardware is ongoing.
 - **Repository map:** see [PROJECT_INDEX.md](PROJECT_INDEX.md) and [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
@@ -154,7 +160,7 @@ Serve solo un agente AI con accesso a terminale e file locali (Windows, macOS o 
 
 1. **Parti da una frase semplice**, una foto o poche misure in millimetri: l'agente fa una domanda alla volta, senza gergo inutile.
 2. **Si adatta alla tua stampante**: `u1 discover` rileva lo slicer locale e configura `.u1/profile.json` con volume piatto, ugello, testine/AMS e backend.
-3. **CAD parametrico + anteprime + DfAM**: compila codice OpenSCAD/build123d, genera 4 viste PNG e controlla in modo deterministico solidità, pareti sottili, sbalzi e impronta sul piatto.
+3. **Scegli il percorso** con `u1 route cad|mesh|photo|organic`. Parti dalle quote, da una mesh, da foto oppure da un concept approvato. Confronta le viste PNG e verifica solidità, pareti, sbalzi e appoggio.
 4. **Consegna `.3mf` e 3 livelli di autonomia (opt-in)**:
    - **Livello 0 (default — Slicer-First):** `part.3mf` multicolore/multiparte + scheda guidata per il tuo slicer + `u1 open`. Nessun IP o API richiesta.
    - **Livello 1 (Slice + Upload):** appiattimento automatico profili locali (`u1 profiles sync`), slicing CLI, validazione deterministica del G-code (`u1 check-gcode`), riepilogo umano tempi/grammi e upload LAN con `print=false`.
@@ -162,6 +168,22 @@ Serve solo un agente AI con accesso a terminale e file locali (Windows, macOS o 
 5. **Sicurezza rigida**: l'AI non scrive mai G-code né triangoli STL a mano, e nessuna stampa può partire senza conferma esplicita.
 
 Per la mappa completa dei file e dei comandi vedi [PROJECT_INDEX.md](PROJECT_INDEX.md), [AGENTS.md](AGENTS.md) e [docs/SCEGLI_PYTHON.md](docs/SCEGLI_PYTHON.md).
+
+### Qualità e risparmio di materiale
+
+Per una scultura, scegli il concept prima della ricostruzione e approva le superfici prima di confrontare i consumi. Il [collaudo sulla RTX 3090](docs/REQUIREMENTS.md) distingue foto singola e viste multiple. Il cloud è facoltativo e a pagamento.
+
+Per provare una sfera di diametro 80 mm, [l'esempio CAD](examples/hollow_hemisphere.py) genera una calotta con parete da 1,6 mm. Il passaggio di riparazione elimina eventuali triangoli degeneri ai poli. Verifica sia la faccia inferiore sia la chiusura della cupola nello slicer.
+
+```bash
+python scripts/u1 setup-pack cad
+python scripts/u1 compile examples/hollow_hemisphere.py -o models/calotta/raw.stl
+python scripts/u1 mesh repair models/calotta/raw.stl -o models/calotta/part.stl
+python scripts/u1 preview models/calotta/part.stl --views iso,bottom,front
+python scripts/u1 dfam models/calotta/part.stl
+```
+
+Per la sfera completa considera **due** metà e la giunzione all'equatore. La diagnosi degli sbalzi segnala la parte interna della cupola. Confronta a parità di finitura qualità, supporti, grammi e tempo tramite [`u1 compare-slices`](skills/slicing-orca/SKILL.md). Il volume della mesh da solo non dà il consumo di filamento.
 
 ### Domande frequenti (FAQ)
 

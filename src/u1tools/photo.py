@@ -1,0 +1,173 @@
+"""Shape generation is replaceable. All engines return the same raw GLB for CPU processing."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from u1tools import trellis
+from u1tools.doctor import collect
+from u1tools.iojson import emit
+from u1tools.packs import python_in
+from u1tools.paths import repo_root
+from u1tools.profile import load_profile
+from u1tools.routing import ENGINES, route
+
+VIEWS = ("front", "right", "back", "left")
+
+
+def _prepare(path: Path, dest: Path | None = None) -> str:
+    """Fingerprint exactly the input we decode. Strip metadata, including GPS, on staged copies."""
+    from PIL import Image, ImageOps
+
+    if path.stat().st_size > 64 * 1024**2:
+        raise ValueError(f"{path.name} exceeds 64 MiB")
+    data = path.read_bytes()
+    with Image.open(io.BytesIO(data), formats=["PNG", "JPEG", "WEBP"]) as opened:
+        if opened.width * opened.height > 50_000_000 or getattr(opened, "is_animated", False):
+            raise ValueError("Use a still photo up to 50 megapixels.")
+        rgba = ImageOps.exif_transpose(opened).convert("RGBA")
+        if not rgba.getchannel("A").getbbox():
+            raise ValueError("Completely transparent image.")
+        if dest is not None:
+            rgba.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+            rgba.info.clear()
+            rgba.save(dest)
+    return hashlib.sha256(data).hexdigest()
+
+
+def _generate(args, root: Path, job: Path, images: list[str]) -> None:
+    env = root / ".venv-ai3d"
+    cloud = args.engine == "fal-meshy"
+    if cloud:
+        if not args.allow_paid_cloud:
+            raise ValueError("Cloud generation requires --allow-paid-cloud.")
+        command = [str(python_in(env)), "-I", str(Path(__file__).with_name("ai3d_cloud.py").resolve()),
+                   "--allow-paid-cloud", *images]
+    else:
+        exe = trellis.binary(env)
+        if not exe:
+            raise ValueError("Missing trellis-cli. Run u1 setup-pack ai3d-local.")
+        command = trellis.command(exe, env, images, args.resolution, args.seed)
+    child_env = {k: v for k, v in os.environ.items()
+                 if k.upper() not in {"PRINTER_API_KEY", "SNAPMAKER_U1_API_KEY", "FAL_KEY", "PYTHONPATH"}}
+    if cloud:
+        child_env["FAL_KEY"] = os.environ["FAL_KEY"]
+    try:
+        proc = subprocess.run(command, cwd=job, stdout=sys.stderr, env=child_env,
+                              timeout=1500 if cloud else 7200)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("Engine timed out. Check fal history before any paid retry." if cloud
+                         else "Local generation timed out. Check VRAM and try --resolution 512.") from exc
+    if proc.returncode or not (job / "raw.glb").is_file():
+        raise ValueError("Cloud worker failed. Check stderr and fal history before retrying." if cloud
+                         else "Local engine failed. Check stderr, GPU driver, VRAM and weights.")
+
+
+def process(raw: Path, out: Path, height: float, cut: float, keep: bool, profile) -> dict:
+    from u1tools.dfam import validate_mesh
+    from u1tools.mesh import load_mesh, process_photo, split_bodies
+    from u1tools.preview import render_views
+
+    stl = out / "part.stl"
+    mesh = process_photo(raw, stl, height_mm=height, cut_mm=cut, keep_parts=keep)
+    review_source = stl
+    parts = None
+    if keep and mesh["input_bodies"] > 1:
+        # A detached detail deserves its own wall sampling budget even when all parts use T0.
+        parts = split_bodies(load_mesh(stl), stl, out / "bodies", profile)
+        review_source = Path(parts["toolmap"])
+    preview = render_views(review_source, out / "preview", ["iso", "front", "right", "rear", "left", "top", "bottom"])
+    dfam = validate_mesh(review_source, profile=profile)
+    if parts and parts["overlapping_bodies"]:
+        dfam["ok"] = False
+        dfam.setdefault("issues", []).append({"code": "overlapping_bodies", "severity": "error",
+                                              "detail": parts["overlapping_bodies"]})
+    (out / "dfam.json").write_text(json.dumps(dfam, indent=2), encoding="utf-8")
+    ok = preview["ok"] and dfam["ok"]
+    return {
+        "ok": ok, "mesh": mesh, "parts": parts, "preview": preview, "dfam": dfam, "review_required": True,
+        "next": ("Review all views, removed bodies and DfAM warnings with the user before u1 handoff."
+                 if ok else "Inspect preview and DfAM. Repair the saved geometry before handoff."),
+    }
+
+
+def run(args: argparse.Namespace, root: Path) -> dict:
+    count = len(args.images)
+    if count not in (1, 3, 4):
+        raise ValueError("Use one photo or front, right, back and optionally left, in that order.")
+    if not math.isfinite(args.height_mm) or args.height_mm <= 0 or not math.isfinite(args.cut_mm) or args.cut_mm <= 0:
+        raise ValueError("Height and flat-base cut must be finite and positive in mm.")
+    if not 0 <= args.seed <= 2147483647:
+        raise ValueError("Use a seed between 0 and 2147483647.")
+    if args.allow_paid_cloud and args.engine != "fal-meshy":
+        raise ValueError("Paid cloud requires explicit --engine fal-meshy.")
+    if args.engine == "fal-meshy" and not args.allow_paid_cloud and not args.dry_run:
+        raise ValueError("Uploading cutouts and incurring charges requires --allow-paid-cloud.")
+    status = collect(root)
+    profile, _, _ = load_profile(root)
+    if args.height_mm > profile.safe_bed_mm[2]:
+        raise ValueError(f"Height exceeds the active safe Z limit ({profile.safe_bed_mm[2]} mm).")
+    choice = route("organic" if args.concept else "photo", status, count, args.engine)
+    hashes = {name: _prepare(path) for name, path in zip(VIEWS, args.images)}
+    if len(set(hashes.values())) != count:
+        raise ValueError("Each view must be a different image.")
+    approval = (hashes["front"] if count == 1 else
+                hashlib.sha256("".join(hashes.values()).encode("ascii")).hexdigest())
+    meta = {
+        "engine": args.engine, "shape_only": True, "images_sha256": hashes, "concept": args.concept,
+        "height_mm": args.height_mm, "cut_mm": args.cut_mm, "keep_parts": args.keep_parts,
+        "printer": profile.name, "nozzle_mm": profile.nozzle_mm,
+    }
+    if args.engine == "trellis2":
+        meta.update(seed=args.seed, resolution=args.resolution, weights_revision=trellis.WEIGHTS_REV)
+    if args.dry_run:
+        return {"ok": True, "dry_run": True, "route": choice, "input": meta, "approval_sha256": approval}
+    if args.concept and args.approved_sha256 != approval:
+        raise ValueError("Show the concept, obtain approval and supply --approved-sha256 from --dry-run.")
+    if not choice["ready"]:
+        raise ValueError(f"{choice['required_tier']} unavailable. Check u1 doctor and {choice['setup']}.")
+    out = args.dir.resolve()
+    job = out / "ai3d"
+    if any((out / item).exists() for item in ("part.stl", "part.3mf", "preview", "dfam.json", "ai3d", "bodies")):
+        raise ValueError("Output already contains a job. Choose a new directory to preserve previous results.")
+    job.mkdir(parents=True)
+    names = []
+    for view, path in zip(VIEWS, args.images):
+        name = f"{view}.png"
+        if _prepare(path, job / name) != hashes[view]:
+            raise ValueError("Input changed after review. Recheck the photos.")
+        names.append(name)
+    (job / "job.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    _generate(args, root, job, names)
+    raw = job / "raw.glb"
+    result = process(raw, out, args.height_mm, args.cut_mm, args.keep_parts, profile)
+    return {"raw": str(raw), "input": meta, **result}
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="u1 photo", allow_abbrev=False)
+    p.add_argument("images", nargs="+", type=Path, help="front [right back [left]] PNG/JPEG/WebP")
+    p.add_argument("-d", "--dir", required=True, type=Path)
+    p.add_argument("--height-mm", required=True, type=float, help="final height after cutting")
+    p.add_argument("--cut-mm", type=float, default=0.6, help="trim and cap bottom at final scale")
+    p.add_argument("--keep-parts", action="store_true", help="keep detached details for inspection and split")
+    p.add_argument("--engine", choices=ENGINES, default="trellis2")
+    p.add_argument("--resolution", type=int, choices=(512, 1024, 1536), default=1024, help="local only")
+    p.add_argument("--seed", type=int, default=42, help="local only")
+    p.add_argument("--concept", action="store_true", help="require approval of a generated concept")
+    p.add_argument("--approved-sha256")
+    p.add_argument("--allow-paid-cloud", action="store_true", help="consent to upload and billing for this job")
+    p.add_argument("--dry-run", action="store_true", help="inspect only, no writes, inference or upload")
+    args = p.parse_args(argv)
+    try:
+        result = run(args, repo_root())
+    except Exception as exc:
+        result = {"ok": False, "error": str(exc)}
+    return emit({"tool": "u1-photo", **result})

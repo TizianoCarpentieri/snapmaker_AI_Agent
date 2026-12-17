@@ -11,6 +11,11 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(
             "u1 — Universal 3D Printing AI Agent CLI (JSON on stdout, logs on stderr)\n\n"
             "  u1 doctor                 environment & readiness check\n"
+            "  u1 route cad|organic|photo|mesh [--views 1|3|4] [--engine ...]\n"
+            "  u1 setup-pack core|cad|mesh-edit|ai3d-local|ai3d-cloud [--dry-run]\n"
+            "  u1 concept DESCRIPTION    prepare a printable sculpture brief for an image generator\n"
+            "  u1 photo FRONT [RIGHT BACK [LEFT]] -d DIR --height-mm H [--dry-run]\n"
+            "  u1 mesh inspect|repair|scale|cut|boolean|voxel|split ...\n"
             "  u1 discover               detect slicers, presets, and local setup (read-only)\n"
             "  u1 init [--preset ID ...] configure active printer profile (.u1/profile.json)\n"
             "  u1 profile show|list-presets|set ...\n"
@@ -23,11 +28,27 @@ def main(argv: list[str] | None = None) -> int:
             "  u1 open FILE.3mf          open in configured slicer GUI\n"
             "  u1 slice MODEL -d DIR [--machine M --process P --filament F ...]\n"
             "  u1 check-gcode FILE       validate .gcode / .gcode.3mf safety & human summary\n"
+            "  u1 compare-slices FILE FILE ... [--approved FILE]...\n"
             "  u1 printer status|files|snapshot|upload|preflight|start ...\n"
         )
         return 0
 
     cmd, rest = argv[0], argv[1:]
+    if cmd == "setup-pack":
+        from u1tools.packs import main as m
+        return m(rest)
+    if cmd == "route":
+        from u1tools.routing import main as m
+        return m(rest)
+    if cmd == "concept":
+        from u1tools.routing import concept as m
+        return m(rest)
+    if cmd in {"photo", "image-to-3d"}:
+        from u1tools.photo import main as m
+        return m(rest)
+    if cmd == "mesh":
+        from u1tools.mesh import main as m
+        return m(rest)
     if cmd == "doctor":
         from u1tools.doctor import main as m
         return m(rest)
@@ -66,6 +87,9 @@ def main(argv: list[str] | None = None) -> int:
         return m(rest)
     if cmd == "check-gcode":
         from u1tools.gcode_check import main as m
+        return m(rest)
+    if cmd == "compare-slices":
+        from u1tools.compare_slices import main as m
         return m(rest)
     if cmd == "printer":
         from u1tools.moonraker import main as m

@@ -1,4 +1,6 @@
 .venv/
+.venv-ai3d/
+*.gguf
 venv/
 __pycache__/
 *.py[cod]

@@ -10,7 +10,7 @@ Harness-agnostico: nessuna cartella per-vendor (`.claude/`, `.cursor/`, `.grok/`
 
 ## 0. Missione e Architettura Multi-Stampante
 
-Portare un utente — anche alla sua prima stampa 3D — da un'idea in linguaggio naturale a un **modello 3D parametrico, verificato e stampabile in sicurezza** su:
+Portare un utente — anche alla sua prima stampa 3D — da un'idea, una foto o una mesh a un **modello 3D verificato per la stampa** su:
 
 1. **Snapmaker U1** (supporto completo: 4 toolhead indipendenti `T0`–`T3`, `moonraker-u1`, `print_task_config`, `filament_detect`, Snapmaker Orca) → scheda: [`printers/snapmaker_u1.md`](printers/snapmaker_u1.md).
 2. **Qualsiasi stampante Klipper / Moonraker** (Voron, Creality K1/K2/Ender-3 V3, Elegoo Neptune 4, QIDI, Sovol, …) con discovery dinamico degli oggetti Klipper (`moonraker-generic`) → scheda: [`printers/klipper_generic.md`](printers/klipper_generic.md).
@@ -26,7 +26,7 @@ Il livello di autonomia è configurato in `.u1/profile.json` (`autonomy_level`) 
 
 | Livello | Modalità | Cosa produce / esegue | Chi avvia la stampa |
 | --- | --- | --- | --- |
-| **Livello 0** *(default rapido)* | **Slicer-First** | `.scad` → `.stl` → preview PNG → `dfam` → `part.3mf` (anche multicolore) + istruzioni + `u1 open` | L'utente clicca *Slice* e *Print* nello slicer |
+| **Livello 0** *(default rapido)* | **Slicer-First** | Geometria → preview PNG → `dfam` → conferma visiva → `part.3mf` (anche multicolore) + istruzioni + `u1 open` | L'utente clicca *Slice* e *Print* nello slicer |
 | **Livello 1** *(semi-auto)* | **Prepara e invia** | Tutto il Livello 0 + `u1 slice` validato + riepilogo umano (tempo/grammi/sicurezza) + `u1 printer upload` (`print=false`) | L'utente preme *Stampa* sul touchscreen / Fluidd |
 | **Livello 2** *(stampa guidata)* | **Safety Gate** | Tutto il Livello 1 + `u1 printer preflight` deterministico (G-code valido, stampante `standby`, filamento/ugello se esposti, eventuale foto camera fresca) + conferma esplicita su piatto libero (`AVVIA STAMPA` o `START PRINT`) | Il CLI invia `start` solo dopo tutti i gate superati |
 
@@ -55,8 +55,18 @@ Salva con `python scripts/u1 init ...` (e `--auto-flatten` se lo slicer supporta
 
 ## 3. Formati File e Pipeline Obbligatoria
 
-Due livelli distinti — non confonderli mai:
-- **Modello (generato dall'LLM via codice parametrico):** `.scad` (OpenSCAD default) o `.py` (build123d/CadQuery su Python 3.11–3.12) → compilato in `.stl` → impacchettato in **`.3mf`** (con colori `#RRGGBB` e `Metadata/model_settings.config`).
+Leggi `u1 doctor`, quindi `u1 route CASO`. Installa solo quanto serve con `u1 setup-pack PACK`. Per prerequisiti e licenze consulta [REQUIREMENTS](docs/REQUIREMENTS.md).
+
+| Caso | Skill | Comando | Pack |
+| --- | --- | --- | --- |
+| `cad` per quote, parti funzionali e incastri | compiling-cad | `u1 compile` | core + OpenSCAD o `cad` |
+| `mesh` per modifiche a file esistenti | editing-mesh | `u1 mesh` | core, `mesh-edit` per voxel |
+| `photo` da una o 3–4 viste | image-to-3d | `u1 photo` | `ai3d-local` o `ai3d-cloud` con consenso |
+| `organic` per una scultura originale | creating-organic | `u1 concept` → approvazione immagine → `u1 photo --concept` | strumento immagini + pack foto |
+
+Il generatore propone una forma. Conserva il GLB originale, il seed quando disponibile e le viste approvate. L'inferenza può variare. Se il binario locale non offre `--view`, il risultato di `ai3d_local_multiview` resta falso. Non scartare foto né passare al cloud di nascosto. Per il cloud ottieni consenso specifico a invio e spesa per ogni lavoro.
+
+- **Modello** da CAD o mesh → `.stl` per corpo → **`.3mf`** (con colori `#RRGGBB` e `Metadata/model_settings.config`).
 - **Macchina (prodotto solo dallo slicer con profili flattened):** `.gcode` / `.gcode.3mf`, sempre validato da `u1 check-gcode`.
 
 **Un LLM non deve mai scrivere `.gcode` a mano né inventare vertici STL come testo.**
@@ -66,17 +76,17 @@ Richiesta utente
     │  (se manca .u1/profile.json → configuring-printer: discover + init)
     │  (allineamento semplice: funzione, foto/link, mm, colori, materiale)
     ▼
-LLM → codice parametrico (models/<nome>/part.scad o part.py)
-    ▼
-u1 compile       → .stl                  (inner loop su stderr, max 3 tentativi)
+u1 compile / u1 mesh / u1 photo (anche da concept approvato)
+    ▼               → part.stl o toolmap.json
 u1 preview       → PNG iso/top/front/right (controllo visivo)
 u1 dfam          → watertight, piatto, sbalzi, pareti minime deterministiche
-    │  outer loop: se fallisce o forma errata, modifica il sorgente (max 3)
+    │  se fallisce o la forma è errata, correggi CAD o mesh (max 3)
+    │  altrimenti attendi approvazione visiva del modello
     ▼
 u1 handoff       → part.3mf + card personalizzata per lo slicer attivo (+ .stl backup)
     │
     ├─ Livello 0 → u1 open part.3mf (oppure consegna file + guida semplice)
-    ├─ Livello 1 → u1 slice (auto-check G-code + riepilogo umano) → u1 printer upload (print=false)
+    ├─ Livello 1 → u1 slice → u1 check-gcode → riepilogo umano → u1 printer upload (print=false)
     └─ Livello 2 → u1 printer preflight → conferma umana "AVVIA STAMPA" / "START PRINT" → u1 printer start
 ```
 
@@ -101,6 +111,14 @@ Usa i valori del profilo attivo (`nozzle_mm`, `bed_mm`, `safe_bed_mm`, `extruder
 | Multi-colore / multi-materiale | Un corpo per slot, max `profile.extruders` filamenti distinti per plate | U1: max 4 (`T0`–`T3`) |
 
 ---
+
+### Qualità e risparmio per sculture
+
+- Confronta silhouette, espressione, piani di luce e vuoti con il concept. Ispeziona anche il retro, la base e il lato che riceverà supporti. Una mesh chiusa può comunque perdere un'ala o un dito. Usa `--keep-parts` e `mesh split` prima di scartare corpi. Controlla `dfam toolmap.json` per campionare ogni parte indipendentemente. Il campionamento delle pareti non certifica ogni dettaglio.
+- Una superficie curva vicina al piatto può sembrare un appoggio se si misurano solo i centri dei triangoli. `dfam` conta come piano le facce inferiori con tutti i vertici alla quota di base, anche su mesh fitte. Leggi `bed_contact_area_mm2`. La preview CPU permette di vedere il fondo anche senza OpenSCAD.
+- Uno STL chiuso descrive il volume esterno. Il materiale effettivo dipende da pareti, riempimento, supporti e spurgo. Non svuotare automaticamente pezzi funzionali. Per una sfera decorativa valuta [due calotte](examples/hollow_hemisphere.py) con il bordo sul piatto, la giunzione all'equatore e la chiusura della cupola verificata strato per strato. Lo 0% di riempimento è un'opzione solo se il tetto regge. Evita `voxel` sulle cavità intenzionali.
+- Nel test con build123d 0.14 la calotta da 80 mm ha prodotto due triangoli degeneri ai poli. `mesh repair` li ha rimossi conservando la cavità e la parete minima campionata di 1,599 mm. Controlla sempre il file riesportato in preview e DfAM.
+- Leggi `decorative_strategy` come ipotesi per prove nello slicer. Modifica un parametro alla volta e confronta superfici, linee di giunzione, segni dei supporti e cambi di testina. Valuta tempi e grammi con `u1 compare-slices` solo fra varianti approvate. I risparmi restano stime fino a stampa misurata.
 
 ## 5. Sicurezza e Fail-Closed (Non Negoziabile)
 
@@ -143,7 +161,7 @@ Riassumi il pezzo in **3 bullet** e attendi un "sì" prima di generare. Dopo `pr
 ### Output minimo di un pezzo riuscito
 
 ```text
-models/<nome>/part.scad            # sorgente parametrico (o part.py)
+models/<nome>/part.scad            # oppure part.py, sorgente mesh o ai3d/raw.glb + job.json
 models/<nome>/part.stl             # mesh compilata (o STL per corpo)
 models/<nome>/preview/*.png        # anteprime verificate con vision
 models/<nome>/part.3mf             # file pronto per lo slicer
@@ -161,7 +179,8 @@ models/<nome>/README.md            # quote, materiale, note
 | Conoscenza universale | `agent.md` | Regole DfAM, dialogo, livelli 0/1/2, safety |
 | Schede & preset stampanti | `printers/*.json`, `printers/*.md` | Snapmaker U1, Klipper generica, FDM generica, Bambu, Prusa, Ender-3 V3, Voron |
 | Profilo utente locale | `.u1/profile.json` *(gitignored)* | Configurazione attiva della stampante dell'utente |
-| Procedure | `skills/<nome>/SKILL.md` | 9 skill universali (`configuring-printer`, `u1-pipeline`, …) |
+| Procedure | `skills/<nome>/SKILL.md` | 12 skill universali, mappa in `skills/README.md` |
+| Ingressi e ottimizzazione | `src/u1tools/` | `route`, `setup-pack`, `mesh`, `concept`, `photo`, `compare-slices` |
 | CLI deterministico | `python scripts/u1` → `src/u1tools/` | `doctor`, `discover`, `init`, `profile`, `profiles`, `compile`, `preview`, `dfam`, `assemble`, `handoff`, `open`, `slice`, `check-gcode`, `printer` |
 | Backend di rete | `src/u1tools/backends/` | `none`, `moonraker-generic`, `moonraker-u1` |
 | Bootstrap | `scripts/bootstrap.ps1` / `.sh` / `.py` | Installazione 1-comando via `uv` (Python 3.12 + OpenSCAD + rilevamento slicer) |
@@ -176,5 +195,6 @@ models/<nome>/README.md            # quote, materiale, note
 | 2026-09-02 | Skill universali in `skills/`, CLI `u1`, requirements/bootstrap, QSG PDF → Markdown, pipeline allineata ai tool | Agent Skills spec, Orca CLI 2.3/2.4 (`--slice 0`), OpenSCAD CLI, Moonraker upload `print=false` |
 | 2026-09-02 | Default = 3MF da aprire in Orca (`u1 handoff`). Interview per utenti non esperti. Bootstrap Mac+Windows | Snapmaker Orca QSG formati `.3mf` |
 | 2026-12-07 | Evoluzione a toolchain universale multi-stampante: profili in `printers/` + `.u1/profile.json`, `u1 discover`/`u1 init`, auto-flattener profili slicer (`u1 profiles`), `u1 check-gcode`, backend modulari (`none`, `moonraker-generic` con discovery dinamico Klipper, `moonraker-u1`), livelli di autonomia 0/1/2 con Safety Gate deterministico (`preflight`, `AVVIA STAMPA` / `START PRINT`), fix 9 bug audit (B1–B9). Specifiche U1 spostate in `printers/snapmaker_u1.md` | Audit completo repository + scelte architetturali Fase 1 |
+| 2026-12-17 | Ingressi CAD, mesh e scultura, ambienti isolati, controllo CPU di appoggio e dettagli, confronto delle varianti. Collaudo GPU, cloud reale e stampa fisica ancora aperti. | Test offline e [requisiti](docs/REQUIREMENTS.md) |
 
 Quando aggiorni: aggiungi una riga, non riscrivere la storia.

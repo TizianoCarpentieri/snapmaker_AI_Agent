@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+import importlib.util
 import json
 import os
 import platform
@@ -17,6 +19,9 @@ from u1tools.profile import load_profile
 REQUIRED_SKILLS = (
     "u1-pipeline",
     "compiling-cad",
+    "image-to-3d",
+    "creating-organic",
+    "editing-mesh",
     "inspecting-geometry",
     "validating-dfam",
     "assembling-3mf",
@@ -26,17 +31,85 @@ REQUIRED_SKILLS = (
     "configuring-printer",
 )
 
-CORE_IMPORTS = ("numpy", "trimesh", "PIL", "lxml", "requests", "scipy", "rtree")
+CORE_IMPORTS = ("numpy", "trimesh", "PIL", "lxml", "requests", "scipy", "rtree", "networkx")
 
 
 def _run(cmd: list[str], timeout: float = 8) -> tuple[int, str, str]:
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout)
         return p.returncode, p.stdout.strip(), p.stderr.strip()
-    except FileNotFoundError:
+    except OSError:
         return 127, "", "not found"
     except subprocess.TimeoutExpired:
         return 124, "", "timeout"
+
+
+def nvidia_info() -> dict[str, Any]:
+    exe = shutil.which("nvidia-smi")
+    if not exe and os.name == "nt":
+        for folder in (Path(os.getenv("SystemRoot", r"C:\Windows")) / "System32",
+                       Path(os.getenv("ProgramFiles", r"C:\Program Files")) / "NVIDIA Corporation" / "NVSMI"):
+            if (folder / "nvidia-smi.exe").is_file():
+                exe = str(folder / "nvidia-smi.exe")
+                break
+    result = {"path": exe, "devices": [], "status": "not_found"}
+    if exe:
+        code, out, _ = _run([exe, "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader,nounits"])
+        result["status"] = "unavailable" if code else "no_devices"
+        if not code:
+            for row in csv.reader(out.splitlines(), skipinitialspace=True):
+                if len(row) == 3 and row[1].strip().isdigit() and int(row[1]) > 0:
+                    result["devices"].append({"name": row[0].strip(), "vram_mib": int(row[1]),
+                                              "driver": row[2].strip()})
+                    result["status"] = "detected"
+    return result
+
+
+def _blender() -> dict | None:
+    candidates = [Path(p).expanduser() for p in (os.getenv("BLENDER_BIN"), shutil.which("blender")) if p]
+    if os.name == "nt":
+        base = Path(os.getenv("ProgramFiles", r"C:\Program Files")) / "Blender Foundation"
+        candidates.extend(sorted(base.glob("Blender */blender.exe"), reverse=True))
+    elif sys.platform == "darwin":
+        candidates.append(Path("/Applications/Blender.app/Contents/MacOS/Blender"))
+    for path in candidates:
+        if path.is_file():
+            code, out, _ = _run([str(path), "--version"])
+            return {"path": str(path), "ok": code == 0, "version": out.splitlines()[0] if out else None}
+    return None
+
+
+def _optional_status(root: Path) -> dict:
+    from u1tools import trellis
+    from u1tools.packs import python_in
+
+    env = root / ".venv-ai3d"
+    py = python_in(env)
+    nvidia = nvidia_info()
+    nvcc = shutil.which("nvcc")
+    code, version, _ = _run([nvcc, "--version"]) if nvcc else (1, "", "")
+    cli = trellis.probe(trellis.binary(env))
+    missing = trellis.missing_weights(env)
+    cloud = False
+    if py.is_file():
+        cloud = _run([str(py), "-I", "-c",
+                      "import importlib.util as u, sys; sys.exit(not all(u.find_spec(n) for n in "
+                      "('PIL','rembg','onnxruntime','requests')))"])[0] == 0
+    return {
+        "nvidia": nvidia, "blender": _blender(),
+        "cuda_toolkit": {"nvcc": nvcc, "version": version if code == 0 else None},
+        "build123d": importlib.util.find_spec("build123d") is not None,
+        "manifold3d": importlib.util.find_spec("manifold3d") is not None,
+        "voxel": importlib.util.find_spec("skimage") is not None,
+        "ai3d": {
+            "python": str(py) if py.is_file() else None,
+            "local": {"engine": "trellis2", "cli": cli, "missing_weights": missing,
+                      "driver_too_old_for_prebuilt": trellis.driver_too_old(nvidia["devices"]),
+                      "max_vram_mib": max((gpu["vram_mib"] for gpu in nvidia["devices"]), default=0)},
+            "cloud": {"engine": "fal-meshy", "packages": cloud,
+                      "key_configured": bool(os.getenv("FAL_KEY", "").strip()), "requires_opt_in": True},
+        },
+    }
 
 
 def _import_status() -> dict[str, bool]:
@@ -158,8 +231,8 @@ def collect(root: Path | None = None) -> dict[str, Any]:
 
     scad_info = None
     if openscad is None:
-        errors.append(
-            f"OpenSCAD CLI not found. {_openscad_install_hint()}. Compile/preview loops cannot run without it."
+        warnings.append(
+            f"OpenSCAD CLI not found. {_openscad_install_hint()}. Needed for .scad files only."
         )
     else:
         code, out, err = _run([str(openscad), "--version"])
@@ -215,6 +288,19 @@ def collect(root: Path | None = None) -> dict[str, Any]:
         )
 
     core_ok = not errors
+    optional = _optional_status(root)
+    ai = optional["ai3d"]
+    mesh_ready = core_ok and optional["manifold3d"]
+    local = ai["local"]
+    local_ready = bool(mesh_ready and ai["python"] and local["cli"]["ok"]
+                       and local["max_vram_mib"] and not local["missing_weights"])
+    if local["driver_too_old_for_prebuilt"] and not os.getenv("U1_TRELLIS_BIN") and not local["cli"]["multiview"]:
+        warnings.append("The managed CUDA 13 runtime needs NVIDIA driver branch 580 or newer.")
+        local_ready = False
+    cloud_ready = mesh_ready and ai["cloud"]["packages"] and ai["cloud"]["key_configured"]
+    cad_ready = core_ok and (bool(scad_info and scad_info["ok"]) or optional["build123d"])
+    if local["max_vram_mib"] and local["max_vram_mib"] < 24 * 1024:
+        warnings.append("Below the 24 GiB target. Try --resolution 512 first. VRAM use depends on the subject.")
     slicing_ready = bool(cli_slicer_bin is not None and flattened["ready"])
     printer_ready = backend_type != "none" and bool(host)
 
@@ -231,6 +317,7 @@ def collect(root: Path | None = None) -> dict[str, Any]:
             "ok_for_build123d": (3, 11) <= py < (3, 13),
         },
         "imports": imports,
+        **optional,
         "openscad": scad_info,
         "orca": orca_info,
         "slicer": slicer_info,
@@ -252,13 +339,19 @@ def collect(root: Path | None = None) -> dict[str, Any]:
         "errors": errors,
         "warnings": warnings,
         "tiers": {
-            "core_llm_cad_loop": core_ok,
+            "core": core_ok,
+            "core_llm_cad_loop": cad_ready,
+            "mesh_edit": mesh_ready,
+            "mesh_voxel": mesh_ready and optional["voxel"],
+            "ai3d_local": local_ready,
+            "ai3d_local_multiview": local_ready and local["cli"]["multiview"],
+            "ai3d_cloud": cloud_ready,
             "slicing": slicing_ready,
             "slicer_gui": active_slicer_bin is not None,
             "printer": printer_ready,
         },
         "next": (
-            "Core loop ready: compile → preview → dfam → assemble/handoff."
+            "Core ready. Choose a workflow with u1 route cad|organic|photo|mesh."
             if core_ok
             else f"Fix errors (or run `{_bootstrap_cmd_hint()}`), then re-run: python scripts/u1 doctor"
         ),

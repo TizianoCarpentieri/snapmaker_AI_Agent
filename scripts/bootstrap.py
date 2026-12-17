@@ -467,6 +467,8 @@ def install_vscode_extensions() -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Bootstrap 3D Printer AI Agent (macOS / Windows / Linux)")
     parser.add_argument("--skip-apps", action="store_true", help="do not download OpenSCAD or any slicer")
+    parser.add_argument("--pack", action="append", default=[], choices=("cad", "mesh-edit", "ai3d-local", "ai3d-cloud"),
+                        help="additional pack to install via u1 setup-pack (repeatable)")
     parser.add_argument("--skip-orca", action="store_true", help="(default) do not download Snapmaker Orca")
     parser.add_argument(
         "--with-orca",
@@ -489,7 +491,10 @@ def main() -> int:
     if not (ROOT / ".venv").exists():
         _run([uv, "venv", "--python", "3.12", str(ROOT / ".venv")])
     py = ROOT / ".venv" / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python")
-    _run([uv, "pip", "install", "-p", str(py), "-e", ".[cad,dev]"])
+    _run([uv, "pip", "install", "-p", str(py), "-e", ".[dev]"])
+    for pack in dict.fromkeys(args.pack):
+        log(f"Installing optional pack {pack}")
+        _run([str(py), str(ROOT / "scripts" / "u1"), "setup-pack", pack])
 
     dest = apps_dir()
     dest.mkdir(parents=True, exist_ok=True)
@@ -498,7 +503,7 @@ def main() -> int:
 
     if not args.skip_apps:
         if openscad is None:
-            log("Installing OpenSCAD (required to generate models)")
+            log("Installing OpenSCAD for parametric CAD")
             if sys.platform == "darwin":
                 openscad = install_openscad_mac(dest / "OpenSCAD.app")
             elif os.name == "nt":
