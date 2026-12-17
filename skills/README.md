@@ -26,5 +26,5 @@ Nessuna copia per-vendor: un solo albero, versionato con la repo.
 | `slicing-orca/` | profili, slicing, verifica e confronto varianti | `python scripts/u1 profiles` / `u1 slice` / `u1 check-gcode` / `u1 compare-slices` |
 | `controlling-u1/` | Moonraker U1 e Klipper generico (Livello 1 upload / Livello 2 preflight + start) | `python scripts/u1 printer` |
 
-Le regole universali stanno in `agent.md`; le specifiche macchina in `printers/<id>.md` e `.u1/profile.json`.
+Le regole universali stanno in `AGENTS.md` (unico file agente in radice) e `docs/KNOWLEDGE.md`; le specifiche macchina in `printers/<id>.md` e `.u1/profile.json`.
 Ingresso unico: `python scripts/u1`. JSON su stdout, diagnostica su stderr. Non unire i due stream.

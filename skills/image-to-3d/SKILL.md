@@ -5,10 +5,10 @@ description: Ricostruire una scultura da una foto o da tre o quattro viste coere
 
 # Da foto a scultura
 
-Leggi `agent.md`, il profilo e [la procedura comune](../u1-pipeline/SKILL.md). Chiedi l'altezza finale in mm e quali dettagli sono essenziali. Un'immagine non determina le quote né il retro. Per accoppiamenti meccanici usa il CAD.
+Leggi `AGENTS.md`, `docs/KNOWLEDGE.md`, il profilo e [la procedura comune](../u1-pipeline/SKILL.md). Chiedi l'altezza finale in mm e quali dettagli sono essenziali. Un'immagine non determina le quote né il retro. Per accoppiamenti meccanici usa il CAD.
 
 1. Preferisci luce diffusa, soggetto intero, sfondo semplice, ottica e distanza costanti. Usa una foto oppure **fronte, destra, retro, eventuale sinistra**, a intervalli di 90° rispetto all'osservatore frontale. Mai collage o pose diverse. Una maschera PNG con trasparenza reale conserva il controllo sui contorni.
-2. Verifica `u1 doctor` e `u1 route photo --views 3`. Per TRELLIS.2 usa `u1 setup-pack ai3d-local` per una foto o `u1 setup-pack ai3d-local --multiview` per più viste. Il secondo compila una revisione specifica, vedi [requisiti](../../docs/REQUIREMENTS.md). Verifica `ai3d_local_multiview`. Se manca, conserva tutte le viste e informa l'utente.
+2. Verifica `u1 doctor` e `u1 route photo --views N` (aggiungi `--need-slice` se l'utente vuole anche stime di tempo/grammi dallo slicer). Se `missing_actions` non è vuoto, esegui prima `u1 setup-pack ai3d-local --dry-run` (con `--multiview` per 3–4 viste), informa l'utente su hardware, prerequisiti (driver NVIDIA ≥ 580 o toolchain C++/CUDA) e download (~11,1 GB per TRELLIS.2), e **attendi conferma esplicita** prima di lanciare `u1 setup-pack ai3d-local` (vedi [requisiti](../../docs/REQUIREMENTS.md)). Verifica `ai3d_local_multiview`. Se manca, conserva tutte le viste e informa l'utente.
 3. Simula prima con `--dry-run`. Per un concept segui [creating-organic](../creating-organic/SKILL.md). Per ali, dita, corde o inserti usa `--keep-parts`, poi [editing-mesh](../editing-mesh/SKILL.md). Altrimenti resta il corpo maggiore per volume e il rapporto conta le rimozioni. Rivedi sempre ciò che è stato escluso.
 
 ```bash

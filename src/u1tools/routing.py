@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import os
+from typing import Any
 
 from u1tools.doctor import collect
 from u1tools.iojson import emit
@@ -13,7 +15,195 @@ SKILLS = {"cad": "compiling-cad", "mesh": "editing-mesh", "photo": "image-to-3d"
           "organic": "creating-organic"}
 
 
-def route(case: str, status: dict, views: int = 1, engine: str = "trellis2") -> dict:
+def _core_bootstrap_cmd() -> str:
+    if os.name == "nt":
+        return r"powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1 --skip-apps --skip-vscode"
+    return "bash scripts/bootstrap.sh --skip-apps --skip-vscode"
+
+
+def _action(
+    action_id: str,
+    label: str,
+    reason: str,
+    command: str | None,
+    approx_download: str,
+    *,
+    dry_run_command: str | None = None,
+    requires_confirmation: bool = True,
+    blocking: bool = True,
+) -> dict[str, Any]:
+    return {
+        "id": action_id,
+        "label": label,
+        "reason": reason,
+        "command": command,
+        "dry_run_command": dry_run_command,
+        "approx_download": approx_download,
+        "requires_confirmation": requires_confirmation,
+        "blocking": blocking,
+    }
+
+
+def _collect_missing_actions(
+    case: str,
+    status: dict[str, Any],
+    tier: str,
+    views: int,
+    engine: str,
+    need_slice: bool,
+) -> list[dict[str, Any]]:
+    tiers = status.get("tiers") or {}
+    profile = status.get("profile") or {}
+    actions: list[dict[str, Any]] = []
+
+    if not tiers.get("core", True):
+        actions.append(_action(
+            "core",
+            "Core Python 3.12 environment (.venv)",
+            "Core CLI dependencies are missing or incomplete.",
+            _core_bootstrap_cmd(),
+            "~150 MB (uv + Python 3.12 + core wheels)",
+        ))
+
+    if case == "cad":
+        if not tiers.get("core_llm_cad_loop", False):
+            actions.append(_action(
+                "openscad",
+                "OpenSCAD CLI (parametric .scad)",
+                "Install at least one CAD backend: OpenSCAD for .scad files (recommended default) or build123d below.",
+                "python scripts/bootstrap.py --skip-vscode",
+                "~30 MB",
+                blocking=True,
+            ))
+            actions.append(_action(
+                "pack_cad",
+                "Python CAD pack (build123d)",
+                "Alternative Python CAD backend for .py models (requires Python 3.11-3.12).",
+                "python scripts/u1 setup-pack cad",
+                "~250 MB",
+                dry_run_command="python scripts/u1 setup-pack cad --dry-run",
+                blocking=False,
+            ))
+    elif case == "mesh":
+        if not tiers.get("mesh_edit", False):
+            actions.append(_action(
+                "pack_mesh_edit",
+                "Mesh editing pack (manifold3d + scikit-image)",
+                "Required for CPU mesh repair, booleans, splitting, and voxel remeshing.",
+                "python scripts/u1 setup-pack mesh-edit",
+                "~80 MB",
+                dry_run_command="python scripts/u1 setup-pack mesh-edit --dry-run",
+            ))
+        elif tiers.get("mesh_voxel") is False:
+            actions.append(_action(
+                "pack_mesh_voxel",
+                "Optional voxel remesh support (scikit-image)",
+                "Core CPU mesh edits are ready; install mesh-edit only if voxel remeshing is needed.",
+                "python scripts/u1 setup-pack mesh-edit",
+                "~60 MB",
+                dry_run_command="python scripts/u1 setup-pack mesh-edit --dry-run",
+                blocking=False,
+            ))
+    else:
+        ai3d = status.get("ai3d") or {}
+        if engine == "fal-meshy":
+            if not tiers.get("ai3d_cloud", False):
+                cloud = ai3d.get("cloud") or {}
+                if not cloud.get("packages", False):
+                    actions.append(_action(
+                        "pack_ai3d_cloud",
+                        "Opt-in cloud worker (rembg + fal client)",
+                        "Required for paid fal.ai/Meshy reconstruction (also downloads ~170 MB ISNet on first cutout).",
+                        "python scripts/u1 setup-pack ai3d-cloud",
+                        "~120 MB packages (+ ~170 MB ISNet on first cutout)",
+                        dry_run_command="python scripts/u1 setup-pack ai3d-cloud --dry-run",
+                    ))
+                if not cloud.get("key_configured", False):
+                    actions.append(_action(
+                        "fal_key",
+                        "Configure private FAL_KEY in .env",
+                        "Paid fal.ai/Meshy jobs require your private FAL_KEY in .env (gitignored) and per-job cost approval.",
+                        None,
+                        "0 MB (local secret)",
+                    ))
+        else:
+            if not tiers.get(tier, False):
+                local = ai3d.get("local") or {}
+                if views > 1:
+                    actions.append(_action(
+                        "pack_ai3d_local_multiview",
+                        "Local TRELLIS.2 multi-view build + GGUF weights",
+                        "Multi-view local reconstruction requires building pinned trellis-cli with --view "
+                        "(Git, CMake, Ninja, CUDA nvcc, C++ compiler) and shape-only GGUF weights.",
+                        "python scripts/u1 setup-pack ai3d-local --multiview",
+                        "~10.4 GB weights (reused if cached) + CUDA/C++ source build",
+                        dry_run_command="python scripts/u1 setup-pack ai3d-local --multiview --dry-run",
+                    ))
+                else:
+                    if "max_vram_mib" in local and not local.get("max_vram_mib"):
+                        reason = (
+                            "No NVIDIA GPU detected on this PC. Local TRELLIS.2 requires a CUDA GPU "
+                            "(target 24 GB VRAM) — run on your GPU PC or use opt-in --engine fal-meshy."
+                        )
+                    elif local.get("driver_too_old_for_prebuilt"):
+                        reason = (
+                            "NVIDIA driver branch 580+ is required for the prebuilt CUDA 13 runtime "
+                            "(or build from source / set U1_TRELLIS_BIN)."
+                        )
+                    else:
+                        reason = "Local TRELLIS.2 runtime and shape-only GGUF weights are not installed yet."
+                    actions.append(_action(
+                        "pack_ai3d_local",
+                        "Local TRELLIS.2 runtime + GGUF weights",
+                        reason,
+                        "python scripts/u1 setup-pack ai3d-local",
+                        "~11.1 GB (~715 MB runtime + ~10.35 GB GGUF weights)",
+                        dry_run_command="python scripts/u1 setup-pack ai3d-local --dry-run",
+                    ))
+
+    if need_slice and not tiers.get("slicing", False):
+        slicer = status.get("slicer")
+        profile_id = str(profile.get("id") or "snapmaker-u1").lower()
+        preferred = "snapmaker-orca" if "snapmaker" in profile_id else "orcaslicer"
+        if isinstance(slicer, dict) and slicer.get("cli_slice_capable"):
+            actions.append(_action(
+                "slicer_profiles",
+                "Flatten local slicer JSON profiles",
+                "CLI-capable slicer detected, but headless slicing (u1 slice / compare-slices) needs flattened JSON profiles.",
+                "python scripts/u1 profiles sync",
+                "0 MB (local profile sync)",
+                dry_run_command="python scripts/u1 profiles list",
+            ))
+        else:
+            actions.append(_action(
+                "slicer",
+                f"CLI-capable slicer ({preferred})",
+                "Required to compute print time and filament grams via u1 slice / u1 compare-slices (Level 1/2).",
+                f"python scripts/bootstrap.py --skip-openscad --skip-vscode --install-slicer {preferred}",
+                "~200 MB",
+            ))
+
+    if not profile.get("configured", False):
+        actions.append(_action(
+            "printer_profile",
+            "Configure active printer profile (.u1/profile.json)",
+            "No local printer profile configured yet (defaulting to Snapmaker U1). Run discovery before first design.",
+            "python scripts/u1 discover",
+            "0 MB (read-only local check)",
+            requires_confirmation=False,
+            blocking=False,
+        ))
+
+    return actions
+
+
+def route(
+    case: str,
+    status: dict[str, Any],
+    views: int = 1,
+    engine: str = "trellis2",
+    need_slice: bool = False,
+) -> dict[str, Any]:
     tiers = status["tiers"]
     skill = SKILLS[case]
     if case == "cad":
@@ -26,10 +216,36 @@ def route(case: str, status: dict, views: int = 1, engine: str = "trellis2") -> 
         tier = "ai3d_cloud" if cloud else ("ai3d_local_multiview" if views > 1 else "ai3d_local")
         commands = ["concept", "approve 2D image", "photo"] if case == "organic" else ["photo"]
     setup = f"u1 setup-pack {pack}" + (" --multiview" if tier == "ai3d_local_multiview" else "")
+    core_ok = bool(tiers.get("core", True))
+    workflow_ready = bool(tiers.get(tier, False))
+    slicing_ready = bool(tiers.get("slicing", False))
+    ready = bool(core_ok and workflow_ready and (slicing_ready if need_slice else True))
+    missing_actions = _collect_missing_actions(case, status, tier, views, engine, need_slice)
+    confirmation_required = any(a["requires_confirmation"] for a in missing_actions)
+
+    if ready and not missing_actions:
+        next_hint = "Environment ready for this task. Proceed with the workflow skill."
+    elif ready:
+        next_hint = (
+            "Workflow ready. Check optional items in missing_actions and ask user approval "
+            "before downloading any optional pack."
+        )
+    else:
+        next_hint = (
+            "Missing required dependencies (see missing_actions). Run any dry_run_command first, "
+            "explain what is missing and the approximate download size to the user, "
+            "and wait for explicit approval before installing."
+        )
+
     return {
         "ok": True, "tool": "u1-route", "case": case,
         "skill": f"skills/{skill}/SKILL.md", "pack": pack, "setup": setup,
-        "required_tier": tier, "ready": tiers[tier], "profile_configured": status["profile"]["configured"],
+        "required_tier": tier, "ready": ready,
+        "need_slice": need_slice, "slicing_ready": slicing_ready,
+        "profile_configured": status["profile"]["configured"],
+        "missing_actions": missing_actions,
+        "confirmation_required_before_install": confirmation_required,
+        "next": next_hint,
         "level_0": commands + ["preview", "dfam", "visual approval", "handoff"],
         "opt_in": ["slice", "check-gcode", "printer upload (print=false)"],
         "level_2": ["printer preflight", "human confirmation", "printer start"],
@@ -45,8 +261,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("case", choices=SKILLS)
     p.add_argument("--views", type=int, choices=(1, 3, 4), default=1)
     p.add_argument("--engine", choices=ENGINES, default="trellis2")
+    p.add_argument(
+        "--need-slice",
+        action="store_true",
+        help="also require CLI slicer + flattened profiles (print time/grams or Level 1/2)",
+    )
     args = p.parse_args(argv)
-    return emit(route(args.case, collect(), args.views, args.engine))
+    return emit(route(args.case, collect(), args.views, args.engine, need_slice=args.need_slice))
 
 
 def concept(argv: list[str] | None = None) -> int:

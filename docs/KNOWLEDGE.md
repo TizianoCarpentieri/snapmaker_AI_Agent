@@ -1,10 +1,10 @@
-# Agent Stampante 3D — Base di Conoscenza Universale
+# Manuale Operativo — Base di Conoscenza Universale
 
-Questo file è la **fonte operativa universale** per qualsiasi LLM che lavora su questo progetto.
+Questo file è il **manuale operativo esteso** collegato a [`AGENTS.md`](../AGENTS.md) (unico file agente nella radice del repository).
 Va letto prima di generare geometria, codice CAD, file slicer o comandi macchina.
 In caso di dubbio, **non inventare**: consulta la scheda hardware della stampante attiva (`printers/<id>.md`), il profilo attivo (`.u1/profile.json`) e le fonti ufficiali; se resta ambiguità, **fermati e chiedi**.
 
-Harness-agnostico: nessuna cartella per-vendor (`.claude/`, `.cursor/`, `.grok/`). Puntatore universale in `AGENTS.md`, procedure in `skills/`, profili macchina in `printers/`, CLI deterministico in `python scripts/u1`.
+Harness-agnostico: nessuna cartella per-vendor (`.claude/`, `.cursor/`, `.grok/`). File agente unico nella radice in [`AGENTS.md`](../AGENTS.md), mappa di ingresso in [`PROJECT_INDEX.md`](../PROJECT_INDEX.md), procedure in [`skills/`](../skills/README.md), profili macchina in `printers/`, CLI deterministico in `python scripts/u1`.
 
 ---
 
@@ -12,9 +12,9 @@ Harness-agnostico: nessuna cartella per-vendor (`.claude/`, `.cursor/`, `.grok/`
 
 Portare un utente — anche alla sua prima stampa 3D — da un'idea, una foto o una mesh a un **modello 3D verificato per la stampa** su:
 
-1. **Snapmaker U1** (supporto completo: 4 toolhead indipendenti `T0`–`T3`, `moonraker-u1`, `print_task_config`, `filament_detect`, Snapmaker Orca) → scheda: [`printers/snapmaker_u1.md`](printers/snapmaker_u1.md).
-2. **Qualsiasi stampante Klipper / Moonraker** (Voron, Creality K1/K2/Ender-3 V3, Elegoo Neptune 4, QIDI, Sovol, …) con discovery dinamico degli oggetti Klipper (`moonraker-generic`) → scheda: [`printers/klipper_generic.md`](printers/klipper_generic.md).
-3. **Qualsiasi stampante FDM in modalità Slicer-First** (Bambu Lab, Prusa, Marlin, Snapmaker Artisan/J1/A-series, ecc.) con `.3mf` standard conforme 3MF Core (colori `#RRGGBB` + `Metadata/model_settings.config`) e parametri DfAM personalizzati → scheda: [`printers/fdm_generic.md`](printers/fdm_generic.md).
+1. **Snapmaker U1** (supporto completo: 4 toolhead indipendenti `T0`–`T3`, `moonraker-u1`, `print_task_config`, `filament_detect`, Snapmaker Orca) → scheda: [`printers/snapmaker_u1.md`](../printers/snapmaker_u1.md).
+2. **Qualsiasi stampante Klipper / Moonraker** (Voron, Creality K1/K2/Ender-3 V3, Elegoo Neptune 4, QIDI, Sovol, …) con discovery dinamico degli oggetti Klipper (`moonraker-generic`) → scheda: [`printers/klipper_generic.md`](../printers/klipper_generic.md).
+3. **Qualsiasi stampante FDM in modalità Slicer-First** (Bambu Lab, Prusa, Marlin, Snapmaker Artisan/J1/A-series, ecc.) con `.3mf` standard conforme 3MF Core (colori `#RRGGBB` + `Metadata/model_settings.config`) e parametri DfAM personalizzati → scheda: [`printers/fdm_generic.md`](../printers/fdm_generic.md).
 
 Tutti i vincoli numerici di macchina (volume piatto `bed_mm` / `safe_bed_mm`, ugello `nozzle_mm`, numero estrusori, T max ugello/letto, slicer, backend di rete, livello di autonomia) risiedono nel profilo locale **`.u1/profile.json`** e vengono letti automaticamente dal CLI (`u1 dfam`, `u1 assemble`, `u1 handoff`, `u1 open`, `u1 slice`, `u1 check-gcode`, `u1 printer`).
 
@@ -55,7 +55,7 @@ Salva con `python scripts/u1 init ...` (e `--auto-flatten` se lo slicer supporta
 
 ## 3. Formati File e Pipeline Obbligatoria
 
-Leggi `u1 doctor`, quindi `u1 route CASO`. Installa solo quanto serve con `u1 setup-pack PACK`. Per prerequisiti e licenze consulta [REQUIREMENTS](docs/REQUIREMENTS.md).
+Leggi `u1 doctor`, quindi `u1 route CASO` (aggiungendo `--need-slice` se servono stime tempo/grammi o Livello 1/2). Se `missing_actions` non è vuoto, esegui prima eventuali `dry_run_command`, informa l'utente su cosa manca e sul peso approssimativo del download e **attendi consenso esplicito** prima di installare OpenSCAD, slicer o pack (`u1 setup-pack PACK`). Per prerequisiti e licenze consulta [REQUIREMENTS](REQUIREMENTS.md).
 
 | Caso | Skill | Comando | Pack |
 | --- | --- | --- | --- |
@@ -116,7 +116,7 @@ Usa i valori del profilo attivo (`nozzle_mm`, `bed_mm`, `safe_bed_mm`, `extruder
 
 - Confronta silhouette, espressione, piani di luce e vuoti con il concept. Ispeziona anche il retro, la base e il lato che riceverà supporti. Una mesh chiusa può comunque perdere un'ala o un dito. Usa `--keep-parts` e `mesh split` prima di scartare corpi. Controlla `dfam toolmap.json` per campionare ogni parte indipendentemente. Il campionamento delle pareti non certifica ogni dettaglio.
 - Una superficie curva vicina al piatto può sembrare un appoggio se si misurano solo i centri dei triangoli. `dfam` conta come piano le facce inferiori con tutti i vertici alla quota di base, anche su mesh fitte. Leggi `bed_contact_area_mm2`. La preview CPU permette di vedere il fondo anche senza OpenSCAD.
-- Uno STL chiuso descrive il volume esterno. Il materiale effettivo dipende da pareti, riempimento, supporti e spurgo. Non svuotare automaticamente pezzi funzionali. Per una sfera decorativa valuta [due calotte](examples/hollow_hemisphere.py) con il bordo sul piatto, la giunzione all'equatore e la chiusura della cupola verificata strato per strato. Lo 0% di riempimento è un'opzione solo se il tetto regge. Evita `voxel` sulle cavità intenzionali.
+- Uno STL chiuso descrive il volume esterno. Il materiale effettivo dipende da pareti, riempimento, supporti e spurgo. Non svuotare automaticamente pezzi funzionali. Per una sfera decorativa valuta [due calotte](../examples/hollow_hemisphere.py) con il bordo sul piatto, la giunzione all'equatore e la chiusura della cupola verificata strato per strato. Lo 0% di riempimento è un'opzione solo se il tetto regge. Evita `voxel` sulle cavità intenzionali.
 - Nel test con build123d 0.14 la calotta da 80 mm ha prodotto due triangoli degeneri ai poli. `mesh repair` li ha rimossi conservando la cavità e la parete minima campionata di 1,599 mm. Controlla sempre il file riesportato in preview e DfAM.
 - Leggi `decorative_strategy` come ipotesi per prove nello slicer. Modifica un parametro alla volta e confronta superfici, linee di giunzione, segni dei supporti e cambi di testina. Valuta tempi e grammi con `u1 compare-slices` solo fra varianti approvate. I risparmi restano stime fino a stampa misurata.
 
@@ -175,8 +175,9 @@ models/<nome>/README.md            # quote, materiale, note
 
 | Componente | Percorso | Ruolo |
 | --- | --- | --- |
-| Puntatore harness | `AGENTS.md` | Contratto universale per qualsiasi LLM |
-| Conoscenza universale | `agent.md` | Regole DfAM, dialogo, livelli 0/1/2, safety |
+| File agente unico (radice) | `AGENTS.md` | Contratto universale, gate prontezza/conferma e regole non negoziabili |
+| Mappa di ingresso | `PROJECT_INDEX.md` | Albero decisionale pronto/mancante e riferimenti ai flussi |
+| Manuale operativo | `docs/KNOWLEDGE.md` | Regole DfAM, dialogo, qualità sculture, livelli 0/1/2, safety |
 | Schede & preset stampanti | `printers/*.json`, `printers/*.md` | Snapmaker U1, Klipper generica, FDM generica, Bambu, Prusa, Ender-3 V3, Voron |
 | Profilo utente locale | `.u1/profile.json` *(gitignored)* | Configurazione attiva della stampante dell'utente |
 | Procedure | `skills/<nome>/SKILL.md` | 12 skill universali, mappa in `skills/README.md` |
@@ -195,6 +196,7 @@ models/<nome>/README.md            # quote, materiale, note
 | 2026-09-02 | Skill universali in `skills/`, CLI `u1`, requirements/bootstrap, QSG PDF → Markdown, pipeline allineata ai tool | Agent Skills spec, Orca CLI 2.3/2.4 (`--slice 0`), OpenSCAD CLI, Moonraker upload `print=false` |
 | 2026-09-02 | Default = 3MF da aprire in Orca (`u1 handoff`). Interview per utenti non esperti. Bootstrap Mac+Windows | Snapmaker Orca QSG formati `.3mf` |
 | 2026-12-07 | Evoluzione a toolchain universale multi-stampante: profili in `printers/` + `.u1/profile.json`, `u1 discover`/`u1 init`, auto-flattener profili slicer (`u1 profiles`), `u1 check-gcode`, backend modulari (`none`, `moonraker-generic` con discovery dinamico Klipper, `moonraker-u1`), livelli di autonomia 0/1/2 con Safety Gate deterministico (`preflight`, `AVVIA STAMPA` / `START PRINT`), fix 9 bug audit (B1–B9). Specifiche U1 spostate in `printers/snapmaker_u1.md` | Audit completo repository + scelte architetturali Fase 1 |
-| 2026-12-17 | Ingressi CAD, mesh e scultura, ambienti isolati, controllo CPU di appoggio e dettagli, confronto delle varianti. Collaudo GPU, cloud reale e stampa fisica ancora aperti. | Test offline e [requisiti](docs/REQUIREMENTS.md) |
+| 2026-12-17 | Ingressi CAD, mesh e scultura, ambienti isolati, controllo CPU di appoggio e dettagli, confronto delle varianti. Collaudo GPU, cloud reale e stampa fisica ancora aperti. | Test offline e [requisiti](REQUIREMENTS.md) |
+| 2026-12-17 | Unificato il file agente nella radice (`AGENTS.md` unico; manuale spostato in `docs/KNOWLEDGE.md`), aggiunti `missing_actions` + `--need-slice` in `u1 route` e gate esplicito "verifica → informa → conferma → installa" prima dei download pesanti. | Refactoring UX agentica + `pytest` |
 
 Quando aggiorni: aggiungi una riga, non riscrivere la storia.

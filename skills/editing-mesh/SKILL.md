@@ -5,7 +5,7 @@ description: Ispezionare, riparare, scalare, tagliare o separare mesh STL, OBJ e
 
 # Modifica riproducibile su CPU
 
-Leggi profilo e `agent.md`. `u1 route mesh` mostra lo stato. `u1 setup-pack mesh-edit` aggiunge il remesh voxel. Conserva originale e comandi accanto a ogni versione. Verifica dimensioni dopo l'importazione. STL e OBJ sono interpretati in mm, 3MF con unità e trasformazioni, GLB in metri con Y convertito in Z. Importazione geometrica, senza replicare impostazioni, modificatori o materiali di uno slicer.
+Leggi profilo, `AGENTS.md` e `docs/KNOWLEDGE.md`. `u1 route mesh` mostra lo stato e gli eventuali `missing_actions`. `u1 setup-pack mesh-edit` aggiunge il remesh voxel (chiedi conferma prima di installare). Conserva originale e comandi accanto a ogni versione. Verifica dimensioni dopo l'importazione. STL e OBJ sono interpretati in mm, 3MF con unità e trasformazioni, GLB in metri con Y convertito in Z. Importazione geometrica, senza replicare impostazioni, modificatori o materiali di uno slicer.
 
 ```bash
 python scripts/u1 mesh inspect originale.3mf

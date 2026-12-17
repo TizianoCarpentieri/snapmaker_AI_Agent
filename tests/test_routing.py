@@ -60,7 +60,9 @@ def test_doctor_is_offline_and_never_exposes_key(monkeypatch, tmp_path):
     monkeypatch.setattr(doctor, "_skill_status", lambda root: {})
     monkeypatch.setattr(trellis, "probe", lambda exe: {"ok": True, "multiview": False})
     monkeypatch.setattr(trellis, "missing_weights", lambda env: [])
-    (tmp_path / "agent.md").touch()
+    (tmp_path / "AGENTS.md").touch()
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "KNOWLEDGE.md").touch()
     py = packs.python_in(tmp_path / ".venv-ai3d")
     py.parent.mkdir(parents=True)
     py.touch()
@@ -214,3 +216,96 @@ def test_legacy_driver_blocks_prebuilt_only(tmp_path, monkeypatch):
     assert "580" in packs.plan(tmp_path, "ai3d-local")["blockers"][0]
     assert not packs.plan(tmp_path, "ai3d-local", multiview=True)["blockers"]
     assert "cuda12" not in trellis.ARCHIVES["win32"][0]
+
+
+def test_route_cad_missing_surfaces_openscad_and_build123d_with_confirmation(monkeypatch, capsys):
+    st = {
+        "tiers": {"core": True, "core_llm_cad_loop": False, "mesh_edit": True,
+                  "ai3d_local": False, "ai3d_local_multiview": False, "ai3d_cloud": False, "slicing": False},
+        "profile": {"configured": True, "id": "snapmaker-u1", "autonomy_level": 0},
+    }
+    monkeypatch.setattr(routing, "collect", lambda: st)
+    res = _call(capsys, "route", "cad")
+    assert res["ready"] is False
+    assert res["confirmation_required_before_install"] is True
+    ids = {a["id"]: a for a in res["missing_actions"]}
+    assert "openscad" in ids and ids["openscad"]["blocking"] is True
+    assert "pack_cad" in ids and ids["pack_cad"]["dry_run_command"] == "python scripts/u1 setup-pack cad --dry-run"
+    assert all(a["requires_confirmation"] for a in res["missing_actions"])
+
+
+def test_route_photo_and_cloud_missing_actions(monkeypatch, capsys):
+    st = {
+        "tiers": {"core": True, "core_llm_cad_loop": False, "mesh_edit": True,
+                  "ai3d_local": False, "ai3d_local_multiview": False, "ai3d_cloud": False, "slicing": False},
+        "ai3d": {
+            "local": {"max_vram_mib": 0, "driver_too_old_for_prebuilt": False},
+            "cloud": {"packages": False, "key_configured": False},
+        },
+        "profile": {"configured": True, "id": "snapmaker-u1", "autonomy_level": 0},
+    }
+    monkeypatch.setattr(routing, "collect", lambda: st)
+    local = _call(capsys, "route", "photo")
+    assert local["ready"] is False and local["confirmation_required_before_install"] is True
+    act = local["missing_actions"][0]
+    assert act["id"] == "pack_ai3d_local"
+    assert "NVIDIA GPU" in act["reason"]
+    assert "11.1 GB" in act["approx_download"]
+    assert act["dry_run_command"] == "python scripts/u1 setup-pack ai3d-local --dry-run"
+
+    mv = _call(capsys, "route", "photo", "--views", 3)
+    assert mv["ready"] is False
+    assert mv["missing_actions"][0]["id"] == "pack_ai3d_local_multiview"
+    assert "--multiview --dry-run" in mv["missing_actions"][0]["dry_run_command"]
+
+    cloud = _call(capsys, "route", "photo", "--engine", "fal-meshy")
+    assert cloud["ready"] is False
+    cloud_ids = {a["id"] for a in cloud["missing_actions"]}
+    assert cloud_ids == {"pack_ai3d_cloud", "fal_key"}
+
+
+def test_route_need_slice_distinguishes_missing_slicer_vs_profiles(monkeypatch, capsys):
+    base = {
+        "tiers": {"core": True, "core_llm_cad_loop": True, "mesh_edit": True,
+                  "ai3d_local": True, "ai3d_local_multiview": False, "ai3d_cloud": False, "slicing": False},
+        "slicer": None,
+        "profile": {"configured": True, "id": "snapmaker-u1", "autonomy_level": 0},
+    }
+    monkeypatch.setattr(routing, "collect", lambda: base)
+    no_slicer = _call(capsys, "route", "photo", "--need-slice")
+    assert no_slicer["ready"] is False and no_slicer["need_slice"] is True
+    assert no_slicer["missing_actions"][0]["id"] == "slicer"
+    assert "--skip-openscad --skip-vscode --install-slicer snapmaker-orca" in no_slicer["missing_actions"][0]["command"]
+
+    # Non-Snapmaker printer prefers OrcaSlicer
+    base["profile"]["id"] = "voron-24-300"
+    voron = _call(capsys, "route", "photo", "--need-slice")
+    assert "--install-slicer orcaslicer" in voron["missing_actions"][0]["command"]
+
+    # CLI slicer installed, only flattened profiles missing
+    base["slicer"] = {"type": "snapmaker-orca", "cli_slice_capable": True}
+    no_prof = _call(capsys, "route", "photo", "--need-slice")
+    assert no_prof["ready"] is False
+    assert no_prof["missing_actions"][0]["id"] == "slicer_profiles"
+    assert no_prof["missing_actions"][0]["command"] == "python scripts/u1 profiles sync"
+
+    # Everything ready
+    base["tiers"]["slicing"] = True
+    ok = _call(capsys, "route", "photo", "--need-slice")
+    assert ok["ready"] is True and ok["missing_actions"] == []
+    assert ok["confirmation_required_before_install"] is False
+
+
+def test_route_unconfigured_profile_and_optional_voxel_hint(monkeypatch, capsys):
+    st = {
+        "tiers": {"core": True, "core_llm_cad_loop": True, "mesh_edit": True, "mesh_voxel": False,
+                  "ai3d_local": False, "ai3d_local_multiview": False, "ai3d_cloud": False, "slicing": False},
+        "profile": {"configured": False, "id": "snapmaker-u1", "autonomy_level": 0},
+    }
+    monkeypatch.setattr(routing, "collect", lambda: st)
+    res = _call(capsys, "route", "mesh")
+    assert res["ready"] is True
+    by_id = {a["id"]: a for a in res["missing_actions"]}
+    assert set(by_id) == {"pack_mesh_voxel", "printer_profile"}
+    assert by_id["pack_mesh_voxel"]["blocking"] is False and by_id["pack_mesh_voxel"]["requires_confirmation"] is True
+    assert by_id["printer_profile"]["blocking"] is False and by_id["printer_profile"]["requires_confirmation"] is False

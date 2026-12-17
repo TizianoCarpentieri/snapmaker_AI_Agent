@@ -5,7 +5,7 @@ description: Use when the user asks to slice, flatten slicer profiles, estimate 
 
 # Slicing CLI & G-code Validation (Livello 1 / 2)
 
-Default di progetto (Livello 0): **apri `part.3mf` nello slicer GUI**. Questa skill entra in gioco quando l’utente vuole stime di tempo/materiale o preparare un file `.gcode` pronto per l'upload (Livello 1/2).
+Default di progetto (Livello 0): **apri `part.3mf` nello slicer GUI**. Questa skill entra in gioco quando l’utente vuole stime di tempo/materiale o preparare un file `.gcode` pronto per l'upload (Livello 1/2). Verifica prima con `python scripts/u1 route <caso> --need-slice`: se manca lo slicer (~200 MB) o mancano i profili appiattiti, informa l'utente e attendi conferma prima di installare o eseguire `u1 profiles sync`.
 
 ## Passo 1 — Profili flattened automatici (una volta sola)
 

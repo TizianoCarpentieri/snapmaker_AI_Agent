@@ -10,8 +10,8 @@ Nessuna cartella per-vendor (`.claude/`, `.cursor/`, `.grok/`):
 
 | Artefatto | Ruolo |
 | --- | --- |
-| `AGENTS.md` | Puntatore universale caricato dagli agenti |
-| `agent.md` + `printers/<id>.md` | Conoscenza universale + scheda hardware della stampante attiva |
+| `AGENTS.md` | Unico file agente nella radice: gate prontezza/conferma e regole universali |
+| `docs/KNOWLEDGE.md` + `printers/<id>.md` | Manuale operativo universale + scheda hardware della stampante attiva |
 | `.u1/profile.json` *(locale, gitignored)* | Profilo stampante attivo (volume, ugello, estrusori, slicer, backend, autonomia 0/1/2) |
 | `skills/<nome>/SKILL.md` | 12 procedure universali |
 | `python scripts/u1 …` | CLI deterministico JSON (funziona anche senza MCP) |
@@ -39,8 +39,8 @@ I wrapper `scripts/bootstrap.ps1` (Windows) e `scripts/bootstrap.sh` (macOS/Linu
 1. Installano `uv` se mancante (non richiedono Python di sistema né incappano nello stub Microsoft Store su Windows).
 2. Lanciano `uv run --no-project --python 3.12 scripts/bootstrap.py`.
 3. Creano `.venv` su **Python 3.12** e installano `-e ".[dev]"`. Aggiungi `--pack cad` per build123d, `--pack mesh-edit` per voxel. L'opzione è ripetibile. Gli ambienti esistenti conservano i pacchetti già installati.
-4. Installano **OpenSCAD** risolvendo dinamicamente l'ultimo snapshot con fallback alla release stabile `2021.01`.
-5. **Rilevano** tutti gli slicer già presenti sul sistema senza scaricare 200 MB a vuoto (usa `--install-slicer snapmaker-orca` o `--install-slicer orcaslicer` per installarne uno).
+4. Installano **OpenSCAD** risolvendo dinamicamente l'ultimo snapshot con fallback alla release stabile `2021.01` (usa `--skip-apps` per creare solo il `.venv` core senza app desktop, oppure `--skip-openscad` se vuoi installare solo uno slicer).
+5. **Rilevano** tutti gli slicer già presenti sul sistema senza scaricare 200 MB a vuoto (usa `--install-slicer snapmaker-orca` o `--install-slicer orcaslicer` — eventualmente con `--skip-openscad` — per installarne uno solo su richiesta).
 6. Scrivono `.env` correttamente (scommentando e aggiornando le chiavi esistenti).
 7. `.vscode/settings.json` usa `python.venvPath` cross-platform così VS Code aggancia `.venv` sia su Windows sia su macOS/Linux.
 

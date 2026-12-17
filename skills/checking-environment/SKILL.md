@@ -15,7 +15,8 @@ Prima di `compile` / `preview` / `dfam` in una sessione nuova (o dopo un errore 
 python scripts/u1 doctor
 ```
 
-- `ok` indica il core. Controlla `tiers` e `u1 route cad|organic|photo|mesh` per la singola attività. `ready` indica le dipendenze disponibili, non la riuscita di una generazione.
+- `ok` indica il core. Controlla `tiers` e `u1 route cad|organic|photo|mesh [--views N] [--need-slice]` per la singola attività. `ready` indica le dipendenze disponibili, non la riuscita di una generazione.
+- **Gate prima di ogni download:** se `missing_actions` non è vuoto (OpenSCAD, Snapmaker Orca / OrcaSlicer, `build123d`, `mesh-edit`, pesi `ai3d-local` ~11,1 GB, `ai3d-cloud`, `u1 profiles sync`), esegui prima eventuali `dry_run_command`, informa l'utente in parole semplici su cosa manca e sul peso approssimativo, e **attendi consenso esplicito** prima di installare. Installa solo ciò che serve per la richiesta attuale.
 - `profile.configured: false` → esegui `skills/configuring-printer/SKILL.md` (`u1 discover` → `u1 init`).
 - `errors` non vuoto → **non** generare geometria. Mostra gli errori e indica il bootstrap corretto per l'OS.
 - `warnings` (slicer assente, profili non ancora flattened, host stampante vuoto) → il loop CAD resta pienamente operativo.
@@ -49,6 +50,9 @@ bash scripts/bootstrap.sh
 source .venv/bin/activate
 ```
 
-Il bootstrap è leggero di default: crea `.venv` (Python 3.12), installa OpenSCAD e **rileva** gli slicer già presenti sul PC senza scaricare 200 MB inutili. Per scaricare anche uno slicer: `--install-slicer snapmaker-orca` oppure `--install-slicer orcaslicer`.
+Il bootstrap è leggero di default: crea `.venv` (Python 3.12), installa OpenSCAD e **rileva** gli slicer già presenti sul PC senza scaricare 200 MB inutili. Flag utili su richiesta (dopo consenso utente):
+- `--skip-apps` — crea solo `.venv` core + rilevamento slicer, senza scaricare OpenSCAD né slicer (ideale se si lavora solo su `photo` o `mesh`).
+- `--skip-openscad --install-slicer snapmaker-orca` (oppure `orcaslicer`) — installa solo lo slicer senza scaricare OpenSCAD.
+- `--install-slicer snapmaker-orca` (oppure `orcaslicer`) — installa anche lo slicer.
 
 **Se l’utente non sa cos’è Python in VS Code:** `.vscode/settings.json` punta già al `.venv` in modo cross-platform. Se VS Code agganciasse comunque un altro Python, guida con `docs/SCEGLI_PYTHON.md` (seleziona `.venv` con `3.12`).

@@ -59,3 +59,9 @@ def test_vscode_settings_is_cross_platform():
     cfg = json.loads((ROOT / ".vscode" / "settings.json").read_text(encoding="utf-8"))
     assert "python.defaultInterpreterPath" not in cfg
     assert cfg.get("python.terminal.activateEnvironment") is True
+
+
+def test_bootstrap_supports_skip_openscad_flag():
+    src = (ROOT / "scripts" / "bootstrap.py").read_text(encoding="utf-8")
+    assert "--skip-openscad" in src
+    assert "if not args.skip_openscad:" in src

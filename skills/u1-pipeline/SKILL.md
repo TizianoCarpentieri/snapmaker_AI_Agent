@@ -5,7 +5,7 @@ description: Use when the user wants a 3D-printable part, OpenSCAD/CadQuery mode
 
 # Universal 3D Printing Pipeline
 
-L’utente potrebbe essere un principiante. Lingua semplice, **una domanda per volta**. Regole universali in `agent.md`, specifiche macchina nella scheda `profile.docs` (es. `printers/snapmaker_u1.md`).
+L’utente potrebbe essere un principiante. Lingua semplice, **una domanda per volta**. Contratto unico in `AGENTS.md`, regole universali in `docs/KNOWLEDGE.md`, specifiche macchina nella scheda `profile.docs` (es. `printers/snapmaker_u1.md`).
 
 ```text
 Richiesta (anche vaga)
@@ -31,13 +31,16 @@ Richiesta (anche vaga)
         └─ Livello 2 (opt-in):  `u1 printer preflight` → conferma piatto libero (`AVVIA STAMPA` / `START PRINT`) → `u1 printer start`
 ```
 
-## Passo 0 — Controllo ambiente e profilo
+## Passo 0 — Controllo ambiente, profilo e gate pre-download
 
 ```bash
 python scripts/u1 doctor
 ```
 
 Se `profile.configured` è `false`, esegui `configuring-printer` prima di progettare.
+Dopo il colloquio, esegui `python scripts/u1 route CASO` (aggiungendo `--views 3|4`, `--engine fal-meshy` e `--need-slice` se l'utente chiede stime di tempo/grammi o Livello 1/2).
+- Se `ready` è `true` e non ci sono `missing_actions` bloccanti → procedi subito.
+- Se `missing_actions` non è vuoto → esegui eventuali `dry_run_command`, spiega chiaramente all'utente cosa manca e quanto pesa il download (`approx_download`), **attendi conferma esplicita**, installa solo lo stretto necessario e riparti. Non scaricare mai app, slicer o modelli AI di nascosto.
 
 ## Instradamento dopo il colloquio
 
@@ -48,7 +51,7 @@ Se `profile.configured` è `false`, esegui `configuring-printer` prima di proget
 | Oggetto organico da 1 o 3–4 foto | [image-to-3d](../image-to-3d/SKILL.md) | `u1 route photo --views N` → `u1 photo` | `ai3d-local` o `ai3d-cloud` con consenso |
 | Scultura o arredo da un'idea | [creating-organic](../creating-organic/SKILL.md) | `u1 route organic` → `u1 concept` → approvazione immagine → `u1 photo --concept` | strumento immagini + pack foto |
 
-Controlla `ready`. Se serve usa `setup` indicato da `route`, dopo aver verificato i [requisiti](../../docs/REQUIREMENTS.md). Il percorso foto include le anteprime e il controllo DfAM. Non ripetere una generazione a pagamento durante i tentativi di correzione. Per le misure di precisione mantieni il CAD anche se l'utente fornisce una foto di riferimento.
+Controlla `ready` e `missing_actions`. Se manca qualcosa, esegui prima eventuali `dry_run_command` e chiedi consenso esplicito all'utente prima di lanciare il comando in `missing_actions` (dopo aver verificato i [requisiti](../../docs/REQUIREMENTS.md)). Il percorso foto include le anteprime e il controllo DfAM. Non ripetere una generazione a pagamento durante i tentativi di correzione. Per le misure di precisione mantieni il CAD anche se l'utente fornisce una foto di riferimento.
 
 ## Discovery del pezzo (non saltarla)
 

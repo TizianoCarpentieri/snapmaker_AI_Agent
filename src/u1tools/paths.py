@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-REPO_MARKERS = ("pyproject.toml", "AGENT.md", "agent.md")
+REPO_MARKERS = ("pyproject.toml", "AGENTS.md")
 
 SLICER_DISPLAY_NAMES = {
     "snapmaker-orca": "Snapmaker Orca",

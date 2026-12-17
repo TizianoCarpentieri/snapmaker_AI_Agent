@@ -11,7 +11,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(
             "u1 — Universal 3D Printing AI Agent CLI (JSON on stdout, logs on stderr)\n\n"
             "  u1 doctor                 environment & readiness check\n"
-            "  u1 route cad|organic|photo|mesh [--views 1|3|4] [--engine ...]\n"
+            "  u1 route cad|organic|photo|mesh [--views 1|3|4] [--engine ...] [--need-slice]\n"
             "  u1 setup-pack core|cad|mesh-edit|ai3d-local|ai3d-cloud [--dry-run]\n"
             "  u1 concept DESCRIPTION    prepare a printable sculpture brief for an image generator\n"
             "  u1 photo FRONT [RIGHT BACK [LEFT]] -d DIR --height-mm H [--dry-run]\n"

@@ -467,6 +467,7 @@ def install_vscode_extensions() -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Bootstrap 3D Printer AI Agent (macOS / Windows / Linux)")
     parser.add_argument("--skip-apps", action="store_true", help="do not download OpenSCAD or any slicer")
+    parser.add_argument("--skip-openscad", action="store_true", help="do not download OpenSCAD")
     parser.add_argument("--pack", action="append", default=[], choices=("cad", "mesh-edit", "ai3d-local", "ai3d-cloud"),
                         help="additional pack to install via u1 setup-pack (repeatable)")
     parser.add_argument("--skip-orca", action="store_true", help="(default) do not download Snapmaker Orca")
@@ -502,16 +503,17 @@ def main() -> int:
     slicers = detect_slicers(dest)
 
     if not args.skip_apps:
-        if openscad is None:
-            log("Installing OpenSCAD for parametric CAD")
-            if sys.platform == "darwin":
-                openscad = install_openscad_mac(dest / "OpenSCAD.app")
-            elif os.name == "nt":
-                openscad = install_openscad_win(dest / "OpenSCAD")
+        if not args.skip_openscad:
+            if openscad is None:
+                log("Installing OpenSCAD for parametric CAD")
+                if sys.platform == "darwin":
+                    openscad = install_openscad_mac(dest / "OpenSCAD.app")
+                elif os.name == "nt":
+                    openscad = install_openscad_win(dest / "OpenSCAD")
+                else:
+                    warn(f"Linux: install OpenSCAD manually ({_linux_openscad_hint()}), then re-run doctor")
             else:
-                warn(f"Linux: install OpenSCAD manually ({_linux_openscad_hint()}), then re-run doctor")
-        else:
-            log(f"OpenSCAD already present: {openscad}")
+                log(f"OpenSCAD already present: {openscad}")
 
         want_slicer = args.install_slicer or ("snapmaker-orca" if args.with_orca and not args.skip_orca else None)
         if want_slicer:

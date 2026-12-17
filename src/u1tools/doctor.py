@@ -200,7 +200,8 @@ def collect(root: Path | None = None) -> dict[str, Any]:
     )
     orca = which_orca()
     skills = _skill_status(root)
-    agent_md = (root / "agent.md").is_file() or (root / "AGENT.md").is_file()
+    agents_md = (root / "AGENTS.md").is_file()
+    knowledge_md = (root / "docs" / "KNOWLEDGE.md").is_file()
     qsg = (root / "Manual_Asset" / "Snapmaker_U1_Quick_Start_Guide_V1.2.0.md").is_file()
     printer_doc_ok = bool(profile.docs) and (root / profile.docs).is_file()
 
@@ -221,8 +222,10 @@ def collect(root: Path | None = None) -> dict[str, Any]:
     if missing_imports:
         errors.append(f"Missing Python packages: {', '.join(missing_imports)}. Run `{_bootstrap_cmd_hint()}`")
 
-    if not agent_md:
-        errors.append("agent.md is missing — it is the universal source of truth for LLMs")
+    if not agents_md:
+        errors.append("AGENTS.md is missing — it is the single root entry file for LLMs")
+    if not knowledge_md:
+        errors.append("docs/KNOWLEDGE.md is missing — it holds universal DfAM, safety, and autonomy rules")
     if not qsg:
         warnings.append("Quick Start markdown is missing under Manual_Asset/")
     missing_skills = [k for k, ok in skills.items() if not ok]
@@ -334,7 +337,7 @@ def collect(root: Path | None = None) -> dict[str, Any]:
             "docs_present": printer_doc_ok,
         },
         "printer": printer,
-        "knowledge": {"agent_md": agent_md, "quick_start_md": qsg, "skills": skills},
+        "knowledge": {"agents_md": agents_md, "knowledge_md": knowledge_md, "quick_start_md": qsg, "skills": skills},
         "path_uv": bool(shutil.which("uv")),
         "errors": errors,
         "warnings": warnings,

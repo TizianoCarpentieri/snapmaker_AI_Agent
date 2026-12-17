@@ -14,6 +14,9 @@ from u1tools.profile import PrinterProfile  # noqa: E402
 SKILLS = (
     "u1-pipeline",
     "compiling-cad",
+    "image-to-3d",
+    "creating-organic",
+    "editing-mesh",
     "inspecting-geometry",
     "validating-dfam",
     "assembling-3mf",
@@ -25,8 +28,9 @@ SKILLS = (
 
 
 def test_universal_layout():
-    assert (ROOT / "agent.md").is_file()
     assert (ROOT / "AGENTS.md").is_file()
+    assert (ROOT / "docs" / "KNOWLEDGE.md").is_file()
+    assert not (ROOT / "agent.md").exists()
     assert (ROOT / "docs" / "REQUIREMENTS.md").is_file()
     assert (ROOT / "printers" / "snapmaker_u1.json").is_file()
     assert (ROOT / "printers" / "klipper_generic.json").is_file()
@@ -40,7 +44,8 @@ def test_universal_layout():
 
 def test_doctor_finds_knowledge():
     report = collect()
-    assert report["knowledge"]["agent_md"] is True
+    assert report["knowledge"]["agents_md"] is True
+    assert report["knowledge"]["knowledge_md"] is True
     assert report["knowledge"]["quick_start_md"] is True
     assert all(report["knowledge"]["skills"].values())
 
