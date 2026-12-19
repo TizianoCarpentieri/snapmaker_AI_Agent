@@ -367,10 +367,10 @@ def test_trellis_pixal3d_and_direct3d_commands_and_y_up_post(tmp_path):
     exe = tmp_path / "trellis-cli.exe"
     exe.touch()
     pix_cmd = trellis.command(exe, tmp_path, ["front.png"], 1536, 42,
-                              model="pixal3d", fov=30.0, dump_bg="cutout.png", dump_post="raw.post")
+                              model="pixal3d", fov=30.0, dump_bg=True, dump_post="raw.post")
     assert "--model" in pix_cmd and pix_cmd[pix_cmd.index("--model") + 1] == "pixal3d"
     assert "--fov" in pix_cmd and pix_cmd[pix_cmd.index("--fov") + 1] == "30"
-    assert "--dump-bg" in pix_cmd and pix_cmd[pix_cmd.index("--dump-bg") + 1] == "cutout.png"
+    assert "--dump-bg" in pix_cmd
     assert pix_cmd[-4:] == ["--band", "1", "--dump-post", "raw.post"]
 
     with pytest.raises(ValueError, match="single-view"):

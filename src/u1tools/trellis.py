@@ -238,7 +238,7 @@ def post_replay_binary(trellis_exe: Path | None) -> Path | None:
 
 def command(executable: Path, env: Path, images: list[str], resolution: int, seed: int,
             *, dump_post: str | None = None, model: str = "trellis2", fov: float | None = None,
-            dump_bg: str | None = None, coarse_mesh: str | None = None,
+            dump_bg: bool = False, coarse_mesh: str | None = None,
             d3d_steps: int | None = None, d3d_cfg: float | None = None,
             d3d_max_tokens: int | None = None) -> list[str]:
     if model not in MODEL_WEIGHTS:
@@ -257,7 +257,7 @@ def command(executable: Path, env: Path, images: list[str], resolution: int, see
             raise ValueError("Camera --fov must be between 10 and 120 degrees.")
         args += ["--fov", f"{fov:g}"]
     if dump_bg:
-        args += ["--dump-bg", dump_bg]
+        args += ["--dump-bg"]
     if model == "direct3d":
         if coarse_mesh:
             args += ["--coarse-mesh", coarse_mesh]
@@ -338,15 +338,31 @@ def decimate_qem_obj(mesh, qem_bin: Path, target_faces: int, *, geometry_res: in
             raise ValueError(f"post-replay QEM decimation failed (rc={proc.returncode}).")
         dec = trimesh.load(out_obj, force="mesh", process=True)
 
-    # Resolve any QEM-created pinch edges cleanly through manifold3d.
+    # Close any residual micro-holes from GPU QEM and validate strict 2-manifoldness.
+    if not dec.is_watertight:
+        trimesh.repair.fix_winding(dec)
+        trimesh.repair.fill_holes(dec)
     solid = md.Manifold(md.Mesh(
         vert_properties=np.ascontiguousarray(dec.vertices, dtype=np.float32),
         tri_verts=np.ascontiguousarray(dec.faces, dtype=np.uint32),
     ))
+    if solid.status() != md.Error.NoError or solid.is_empty():
+        # Only accept closed split shells if they retain >= 80% of the decimated faces;
+        # otherwise fall back to watertight simplification of the original solid.
+        closed = [s for s in dec.split(only_watertight=False, repair=False) if s.is_watertight and s.volume > 0]
+        if closed and sum(len(s.faces) for s in closed) >= int(len(dec.faces) * 0.8):
+            merged = trimesh.util.concatenate(closed)
+            solid = md.Manifold(md.Mesh(
+                vert_properties=np.ascontiguousarray(merged.vertices, dtype=np.float32),
+                tri_verts=np.ascontiguousarray(merged.faces, dtype=np.uint32),
+            ))
     if solid.status() == md.Error.NoError and not solid.is_empty():
-        raw = solid.to_mesh()
-        dec = trimesh.Trimesh(raw.vert_properties[:, :3], raw.tri_verts, process=False)
-    return dec
+        orig_vol = float(mesh.volume) if mesh.is_watertight else 0.0
+        if orig_vol <= 0 or float(solid.volume()) >= orig_vol * 0.85:
+            raw = solid.to_mesh()
+            return trimesh.Trimesh(raw.vert_properties[:, :3], raw.tri_verts, process=False)
+    # Fail-safe: return the untouched watertight input rather than greedy-simplifying smooth surfaces.
+    return mesh
 
 
 def post_to_glb(post_path: Path, glb_path: Path, *, qem_bin: Path | None = None,

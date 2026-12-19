@@ -59,7 +59,7 @@ def _generate(args, root: Path, job: Path, images: list[str]) -> None:
         info = trellis.probe(exe)
         use_post = bool(info.get("dump_post")) and args.engine in {"trellis2", "pixal3d"}
         coarse = str(args.coarse_mesh.resolve()) if getattr(args, "coarse_mesh", None) else None
-        dump_bg = "cutout.png" if getattr(args, "dump_bg", False) and info.get("dump_bg") else None
+        dump_bg = bool(getattr(args, "dump_bg", False) and info.get("dump_bg"))
         command = trellis.command(
             exe, env, images, args.resolution, args.seed,
             dump_post="raw.post" if use_post else None,

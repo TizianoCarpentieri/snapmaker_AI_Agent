@@ -292,22 +292,36 @@ def solidify_hollow(mesh: trimesh.Trimesh, *, grid_n: int = 260, erode_mm: float
     input_vol = float(work.volume) if work.is_watertight else None
     leveled_deg = 0.0
     if level_tilt:
+        # Fit the bottom pedestal rim plane across 36 azimuthal sectors via SVD (robust even on hollow DC shells).
         bmin0, bmax0 = work.bounds
         h0 = float(bmax0[2] - bmin0[2])
-        fc = work.triangles_center
-        fn = work.face_normals
-        bot = (fc[:, 2] < bmin0[2] + max(4.0, h0 * 0.10)) & (fn[:, 2] < -0.9)
-        if int(np.sum(bot)) > 100:
-            avg_n = fn[bot].mean(axis=0)
-            avg_n /= np.linalg.norm(avg_n)
-            target_n = np.array([0.0, 0.0, -1.0])
-            axis = np.cross(avg_n, target_n)
-            sin_a = float(np.linalg.norm(axis))
-            cos_a = float(np.clip(np.dot(avg_n, target_n), -1.0, 1.0))
-            if sin_a > 1e-5:
+        v0 = np.asarray(work.vertices, dtype=np.float64)
+        vl = v0[v0[:, 2] < float(bmin0[2]) + max(6.0, h0 * 0.15)]
+        if len(vl) >= 120:
+            cx, cy = float(np.median(vl[:, 0])), float(np.median(vl[:, 1]))
+            ang_v = np.arctan2(vl[:, 1] - cy, vl[:, 0] - cx)
+            rim_pts = []
+            for sector in range(36):
+                a0 = -math.pi + sector * (2.0 * math.pi / 36.0)
+                sel = (ang_v >= a0) & (ang_v < a0 + (2.0 * math.pi / 36.0))
+                if int(np.sum(sel)) >= 5:
+                    pts_s = vl[sel]
+                    k = max(0, int(0.02 * len(pts_s)))
+                    rim_pts.append(pts_s[int(np.argpartition(pts_s[:, 2], k)[k])])
+            if len(rim_pts) >= 12:
+                rim = np.asarray(rim_pts, dtype=np.float64)
+                _, _, vh = np.linalg.svd(rim - rim.mean(axis=0))
+                avg_n = vh[-1]
+                if avg_n[2] < 0:
+                    avg_n = -avg_n
+                target_n = np.array([0.0, 0.0, 1.0])
+                axis = np.cross(avg_n, target_n)
+                sin_a = float(np.linalg.norm(axis))
+                cos_a = float(np.clip(np.dot(avg_n, target_n), -1.0, 1.0))
                 ang = float(np.arctan2(sin_a, cos_a))
-                leveled_deg = round(math.degrees(ang), 2)
-                work.apply_transform(trimesh.transformations.rotation_matrix(ang, axis / sin_a))
+                if sin_a > 1e-5 and math.degrees(ang) <= 25.0:
+                    leveled_deg = round(math.degrees(ang), 2)
+                    work.apply_transform(trimesh.transformations.rotation_matrix(ang, axis / sin_a))
 
     bmin, bmax = work.bounds
     ext = bmax - bmin
@@ -398,7 +412,14 @@ def solidify_hollow(mesh: trimesh.Trimesh, *, grid_n: int = 260, erode_mm: float
 
 def _reseat_flat_base(mesh: trimesh.Trimesh, target_h: float, trim_mm: float = 0.08) -> trimesh.Trimesh:
     """Restore a razor-flat Z=0 bed plane and exact height after QEM edge collapses."""
-    sol = _solid(mesh)
+    import manifold3d as md
+
+    sol = md.Manifold(md.Mesh(
+        vert_properties=np.ascontiguousarray(mesh.vertices, dtype=np.float32),
+        tri_verts=np.ascontiguousarray(mesh.faces, dtype=np.uint32),
+    ))
+    if sol.status() != md.Error.NoError or sol.is_empty():
+        sol = _solid(mesh)
     z0 = float(mesh.bounds[0, 2]) + trim_mm
     sol = sol.trim_by_plane((0.0, 0.0, 1.0), z0).translate((0.0, 0.0, -z0))
     out = _as_mesh(sol)
