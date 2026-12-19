@@ -16,7 +16,7 @@ python scripts/u1 photo front.jpg right.jpg back.jpg -d models/busto --height-mm
 python scripts/u1 photo front.jpg right.jpg back.jpg -d models/busto --height-mm 140 --keep-parts
 ```
 
-Il motore locale scontorna con BiRefNet se manca l'alpha. Usa 1024 e seed 42 come riferimento, 512 per prove, 1536 solo dopo verifica della memoria. Cambia una variabile per prova e usa cartelle distinte. Il seed aiuta a confrontare, non garantisce identità fra GPU.
+Il motore locale scontorna con BiRefNet se manca l'alpha (usa `--dump-bg` per salvare e verificare `ai3d/cutout.png`, specie su soggetti scuri o lucidi). Usa 1024 e seed 42 come riferimento, 512 per prove, 1536 solo dopo verifica della memoria. Per ritratti o sculture figurative da singola vista frontale, preferisci `--engine pixal3d` (con `--fov` calibrato, es. `--fov 30` su scatti teleobiettivo) + `--solidify` (chiusura lossless dei gusci DC cavi) e opzionale `--target-faces 1200000` (decimazione QEM pulita via `post-replay`). Per raffinare dettagli su una mesh multi-vista è disponibile `--engine direct3d` (`--coarse-mesh`, `--d3d-cfg 5.0 --d3d-steps 14`, tetto sicuro `--d3d-max-tokens 56000`). Cambia una variabile per prova e usa cartelle distinte. Il seed aiuta a confrontare, non garantisce identità fra GPU.
 
 **Alternativa a pagamento** su richiesta. Spiega invio dei ritagli a fal.ai/Meshy e costi, verifica condizioni e prezzo, attendi consenso per quel lavoro. Solo allora usa `u1 setup-pack ai3d-cloud`, `FAL_KEY` privata e `--engine fal-meshy --allow-paid-cloud`. Lo scontorno ISNet è locale. Nessun fallback automatico. Se la richiesta si interrompe controlla prima lo storico del fornitore. Non ripetere una spesa alla cieca.
 

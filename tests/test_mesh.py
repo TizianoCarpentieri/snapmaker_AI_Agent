@@ -194,3 +194,25 @@ def test_voxel_retains_pitch_and_world_origin(tmp_path, capsys):
     assert info["watertight"]
     assert info["extents_mm"] == pytest.approx([10, 4, 6], abs=0.51)
     assert np.mean(info["bounds_mm"], axis=0) == pytest.approx([15, 21, 33])
+
+
+def test_solidify_hollow_open_bottom_shell_restores_solid_volume_and_flat_base(tmp_path, capsys):
+    import manifold3d as md
+
+    # Build a watertight open-bottom hollow vase shell (outer R=25, cavity R=22, H=60, open at Z=0).
+    outer_m = trimesh.creation.cylinder(radius=25.0, height=60.0, sections=48).apply_translation([0, 0, 30.0])
+    inner_m = trimesh.creation.cylinder(radius=22.0, height=58.0, sections=48).apply_translation([0, 0, 27.0])
+    s_out = md.Manifold(md.Mesh(np.asarray(outer_m.vertices, dtype=np.float32), np.asarray(outer_m.faces, dtype=np.uint32)))
+    s_in = md.Manifold(md.Mesh(np.asarray(inner_m.vertices, dtype=np.float32), np.asarray(inner_m.faces, dtype=np.uint32)))
+    raw = (s_out - s_in).to_mesh()
+    hollow = trimesh.Trimesh(raw.vert_properties[:, :3], raw.tri_verts, process=False)
+    src, out = tmp_path / "hollow_vase.stl", tmp_path / "solid_vase.stl"
+    hollow.export(src)
+
+    info = _run(capsys, "solidify", src, "-o", out, "--grid-n", 96, "--erode-mm", 2.0, "--cut-mm", 0.4)
+    assert info["watertight"] and info["solidified"]
+    assert info["bounds_mm"][0][2] == pytest.approx(0.0, abs=1e-3)
+    assert info["extents_mm"][2] == pytest.approx(60.0, abs=0.05)
+    # Hollow shell volume is ~31 cm3; solidified cylinder volume should jump close to full ~117 cm3.
+    assert info["volume_mm3"] > hollow.volume * 3.0
+    assert info["volume_mm3"] == pytest.approx(outer_m.volume, rel=0.08)

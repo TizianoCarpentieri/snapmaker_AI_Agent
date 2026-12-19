@@ -25,7 +25,7 @@ See [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) for full hardware tiers and the
 | Sculpture from words / `organic` | [creating-organic](skills/creating-organic/SKILL.md) | `u1 concept` → approved image → `u1 photo --concept` | agent image tool + photo pack |
 | Print estimates / slicing (`--need-slice`) | [slicing-orca](skills/slicing-orca/SKILL.md) | `u1 profiles sync` → `u1 slice` / `u1 compare-slices` | CLI slicer (`snapmaker-orca` / `orcaslicer`, `~200 MB`) + flattened JSON profiles |
 
-All routes converge on `preview → dfam → visual approval → handoff`. Levels 1–2 add `slice → check-gcode → printer`. [Compare approved slices](skills/slicing-orca/SKILL.md) for time and material only after checking detail and support. RTX 3090 Windows setup, multiview build (`6b9d57fb`), single-view (`512`/`1024`/`1536`) and multi-view `MV3`/`MV4` (`1024`, `--band 1`) inference are field-tested (see [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md)); `1536` multi-view, paid service, real slicing and physical print validation remain open.
+All routes converge on `preview → dfam → visual approval → handoff`. Levels 1–2 add `slice → check-gcode → printer`. [Compare approved slices](skills/slicing-orca/SKILL.md) for time and material only after checking detail and support. RTX 3090 Windows setup, multiview build (`6b9d57fb`), TRELLIS.2 single/multi-view (`512`/`1024`/`1536`), Pixal3D (`1024`/`1536`, `--fov`), Direct3D-V3 (`1024`, pure & `--coarse-mesh`), lossless hollow solidification (`u1 mesh solidify`) and `post-replay` OBJ QEM decimation are field-tested (see [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md)); `1536` multi-view, paid service, real slicing and physical print validation remain open.
 
 ## Core guidance & knowledge
 

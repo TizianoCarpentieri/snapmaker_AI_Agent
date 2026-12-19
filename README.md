@@ -110,7 +110,7 @@ python scripts/u1 printer status|snapshot|upload|preflight|start ...
 
 ## Field status & limits
 
-- **Offline verification** covers CAD handoff, mesh operations, preview and DfAM, routing, provider simulations, profile flattening, G-code validation and safety gates. The RTX 3090 runtime, multi-view build, paid service and physical print outcomes still need field tests.
+- **Field & offline verification:** Offline suites cover CAD handoff, mesh repair/solidification, preview and DfAM, routing, provider simulations, profile flattening, G-code validation and safety gates. RTX 3090 Windows setup, `trellis.cpp` multi-view build (`6b9d57fb`), local TRELLIS.2 / Pixal3D / Direct3D-V3 inference, lossless hollow-shell solidification (`u1 mesh solidify`) and `post-replay` QEM decimation are field-tested; paid cloud execution, real CLI slicing and physical print outcomes remain open.
 - **Built first on Snapmaker U1:** Snapmaker U1 hardware rules and multi-toolhead constraints are backed by official Snapmaker documentation and live U1 references.
 - **Open field validation:** Multi-brand presets (`bambu_p1_x1`, `prusa_mk4`, `ender3_v3`, `voron_24_300`, `klipper_generic`, `fdm_generic`) and generic Moonraker discovery are implemented and tested via automated suites; live physical print validation across non-U1 hardware is ongoing.
 - **Repository map:** see [PROJECT_INDEX.md](PROJECT_INDEX.md) and [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).

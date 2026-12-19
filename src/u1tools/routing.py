@@ -10,7 +10,7 @@ from u1tools.iojson import emit
 from u1tools.paths import load_dotenv, repo_root
 from u1tools.profile import load_profile
 
-ENGINES = ("trellis2", "fal-meshy")
+ENGINES = ("trellis2", "pixal3d", "direct3d", "fal-meshy")
 SKILLS = {"cad": "compiling-cad", "mesh": "editing-mesh", "photo": "image-to-3d",
           "organic": "creating-organic"}
 
@@ -126,6 +126,35 @@ def _collect_missing_actions(
                         None,
                         "0 MB (local secret)",
                     ))
+        elif engine == "pixal3d":
+            if views > 1:
+                actions.append(_action(
+                    "pixal3d_single_view",
+                    "Pixal3D supports 1 front view only",
+                    "Use 1 front photo with --engine pixal3d, or switch to trellis2 / direct3d for multi-view workflows.",
+                    None,
+                    "0 MB",
+                    requires_confirmation=False,
+                ))
+            elif not tiers.get(tier, False):
+                actions.append(_action(
+                    "pixal3d_weights",
+                    "Local Pixal3D GGUF weights + --model runtime",
+                    "Pixal3D requires a trellis-cli build supporting --model and the 4 Pixal3D GGUF weights (~8.24 GB).",
+                    "python scripts/u1 setup-pack ai3d-local --multiview",
+                    "~8.24 GB Pixal3D weights (+ shared TRELLIS decoders)",
+                    dry_run_command="python scripts/u1 setup-pack ai3d-local --multiview --dry-run",
+                ))
+        elif engine == "direct3d":
+            if not tiers.get(tier, False):
+                actions.append(_action(
+                    "direct3d_weights",
+                    "Local Direct3D-V3 GGUF weights + --model runtime",
+                    "Direct3D-V3 requires a trellis-cli build supporting --model and the 4 Direct3D-V3 GGUF weights (~10.8 GB).",
+                    "python scripts/u1 setup-pack ai3d-local --multiview",
+                    "~10.8 GB Direct3D-V3 weights (+ shared BiRefNet)",
+                    dry_run_command="python scripts/u1 setup-pack ai3d-local --multiview --dry-run",
+                ))
         else:
             if not tiers.get(tier, False):
                 local = ai3d.get("local") or {}
@@ -213,11 +242,18 @@ def route(
     else:
         cloud = engine == "fal-meshy"
         pack = "ai3d-cloud" if cloud else "ai3d-local"
-        tier = "ai3d_cloud" if cloud else ("ai3d_local_multiview" if views > 1 else "ai3d_local")
+        if cloud:
+            tier = "ai3d_cloud"
+        elif engine == "pixal3d":
+            tier = "ai3d_local_pixal3d"
+        elif engine == "direct3d":
+            tier = "ai3d_local_direct3d"
+        else:
+            tier = "ai3d_local_multiview" if views > 1 else "ai3d_local"
         commands = ["concept", "approve 2D image", "photo"] if case == "organic" else ["photo"]
-    setup = f"u1 setup-pack {pack}" + (" --multiview" if tier == "ai3d_local_multiview" else "")
+    setup = f"u1 setup-pack {pack}" + (" --multiview" if tier in {"ai3d_local_multiview", "ai3d_local_pixal3d", "ai3d_local_direct3d"} else "")
     core_ok = bool(tiers.get("core", True))
-    workflow_ready = bool(tiers.get(tier, False))
+    workflow_ready = bool(tiers.get(tier, False)) and not (engine == "pixal3d" and views > 1)
     slicing_ready = bool(tiers.get("slicing", False))
     ready = bool(core_ok and workflow_ready and (slicing_ready if need_slice else True))
     missing_actions = _collect_missing_actions(case, status, tier, views, engine, need_slice)

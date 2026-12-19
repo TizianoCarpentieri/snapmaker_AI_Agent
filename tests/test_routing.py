@@ -357,3 +357,62 @@ def test_route_unconfigured_profile_and_optional_voxel_hint(monkeypatch, capsys)
     assert set(by_id) == {"pack_mesh_voxel", "printer_profile"}
     assert by_id["pack_mesh_voxel"]["blocking"] is False and by_id["pack_mesh_voxel"]["requires_confirmation"] is True
     assert by_id["printer_profile"]["blocking"] is False and by_id["printer_profile"]["requires_confirmation"] is False
+
+
+def test_trellis_pixal3d_and_direct3d_commands_and_y_up_post(tmp_path):
+    import struct
+    import numpy as np
+    from u1tools.mesh import load_mesh
+
+    exe = tmp_path / "trellis-cli.exe"
+    exe.touch()
+    pix_cmd = trellis.command(exe, tmp_path, ["front.png"], 1536, 42,
+                              model="pixal3d", fov=30.0, dump_bg="cutout.png", dump_post="raw.post")
+    assert "--model" in pix_cmd and pix_cmd[pix_cmd.index("--model") + 1] == "pixal3d"
+    assert "--fov" in pix_cmd and pix_cmd[pix_cmd.index("--fov") + 1] == "30"
+    assert "--dump-bg" in pix_cmd and pix_cmd[pix_cmd.index("--dump-bg") + 1] == "cutout.png"
+    assert pix_cmd[-4:] == ["--band", "1", "--dump-post", "raw.post"]
+
+    with pytest.raises(ValueError, match="single-view"):
+        trellis.command(exe, tmp_path, ["front.png", "right.png"], 1024, 42, model="pixal3d")
+
+    d3d_cmd = trellis.command(exe, tmp_path, ["front.png"], 1024, 42,
+                              model="direct3d", d3d_steps=14, d3d_cfg=5.0)
+    assert "--model" in d3d_cmd and d3d_cmd[d3d_cmd.index("--model") + 1] == "direct3d"
+    assert d3d_cmd[d3d_cmd.index("--d3d-max-tokens") + 1] == str(trellis.D3D_MAX_TOKENS_SAFE)
+    assert "--dump-post" not in d3d_cmd
+
+    with pytest.raises(ValueError, match="gridDim"):
+        trellis.command(exe, tmp_path, ["front.png"], 1024, 42, model="direct3d", d3d_max_tokens=75000)
+
+    # Pixal3D .post is already glTF Y-up (height along Y=0.8 m). y_up=True must keep height on Z after load_mesh.
+    box_yup = trimesh.creation.box([0.2, 0.8, 0.4])
+    post, glb = tmp_path / "pixal.post", tmp_path / "pixal.glb"
+    with post.open("wb") as stream:
+        stream.write(struct.pack("<4i", len(box_yup.vertices), len(box_yup.faces), 0, 1024))
+        stream.write(np.asarray(box_yup.vertices, dtype="<f4").tobytes())
+        stream.write(np.asarray(box_yup.faces, dtype="<i4").tobytes())
+    info = trellis.post_to_glb(post, glb, y_up=True)
+    assert info["y_up"] is True
+    reloaded = load_mesh(glb)
+    assert reloaded.is_watertight
+    assert np.allclose(reloaded.extents, [200.0, 400.0, 800.0], atol=1e-3)
+
+
+def test_route_pixal3d_and_direct3d_engines(monkeypatch, capsys):
+    st = {
+        "tiers": {"core": True, "core_llm_cad_loop": True, "mesh_edit": True,
+                  "ai3d_local": True, "ai3d_local_multiview": True,
+                  "ai3d_local_pixal3d": True, "ai3d_local_direct3d": False,
+                  "ai3d_cloud": False, "slicing": False},
+        "profile": {"configured": True, "id": "snapmaker-u1", "autonomy_level": 0},
+    }
+    monkeypatch.setattr(routing, "collect", lambda: st)
+    ok_pix = _call(capsys, "route", "photo", "--engine", "pixal3d")
+    assert ok_pix["ready"] is True and ok_pix["required_tier"] == "ai3d_local_pixal3d"
+
+    mv_pix = _call(capsys, "route", "photo", "--engine", "pixal3d", "--views", 3)
+    assert mv_pix["ready"] is False and mv_pix["missing_actions"][0]["id"] == "pixal3d_single_view"
+
+    miss_d3d = _call(capsys, "route", "photo", "--engine", "direct3d")
+    assert miss_d3d["ready"] is False and miss_d3d["missing_actions"][0]["id"] == "direct3d_weights"

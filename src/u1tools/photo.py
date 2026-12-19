@@ -46,6 +46,7 @@ def _generate(args, root: Path, job: Path, images: list[str]) -> None:
     env = root / ".venv-ai3d"
     cloud = args.engine == "fal-meshy"
     use_post = False
+    exe = None
     if cloud:
         if not args.allow_paid_cloud:
             raise ValueError("Cloud generation requires --allow-paid-cloud.")
@@ -56,9 +57,20 @@ def _generate(args, root: Path, job: Path, images: list[str]) -> None:
         if not exe:
             raise ValueError("Missing trellis-cli. Run u1 setup-pack ai3d-local.")
         info = trellis.probe(exe)
-        use_post = bool(info.get("dump_post"))
-        command = trellis.command(exe, env, images, args.resolution, args.seed,
-                                  dump_post="raw.post" if use_post else None)
+        use_post = bool(info.get("dump_post")) and args.engine in {"trellis2", "pixal3d"}
+        coarse = str(args.coarse_mesh.resolve()) if getattr(args, "coarse_mesh", None) else None
+        dump_bg = "cutout.png" if getattr(args, "dump_bg", False) and info.get("dump_bg") else None
+        command = trellis.command(
+            exe, env, images, args.resolution, args.seed,
+            dump_post="raw.post" if use_post else None,
+            model=args.engine,
+            fov=getattr(args, "fov", None),
+            dump_bg=dump_bg,
+            coarse_mesh=coarse,
+            d3d_steps=getattr(args, "d3d_steps", None),
+            d3d_cfg=getattr(args, "d3d_cfg", None),
+            d3d_max_tokens=getattr(args, "d3d_max_tokens", None),
+        )
     child_env = {k: v for k, v in os.environ.items()
                  if k.upper() not in {"PRINTER_API_KEY", "SNAPMAKER_U1_API_KEY", "FAL_KEY", "PYTHONPATH"}}
     if cloud:
@@ -76,7 +88,11 @@ def _generate(args, root: Path, job: Path, images: list[str]) -> None:
         if proc.returncode or not post_file.is_file():
             raise ValueError("Local engine failed. Check stderr, GPU driver, VRAM and weights.")
         try:
-            trellis.post_to_glb(post_file, job / "raw.glb", qem_bin=trellis.post_replay_binary(exe))
+            trellis.post_to_glb(
+                post_file, job / "raw.glb",
+                qem_bin=trellis.post_replay_binary(exe),
+                y_up=(args.engine == "pixal3d"),
+            )
         finally:
             post_file.unlink(missing_ok=True)
     if proc.returncode or not (job / "raw.glb").is_file():
@@ -84,13 +100,18 @@ def _generate(args, root: Path, job: Path, images: list[str]) -> None:
                          else "Local engine failed. Check stderr, GPU driver, VRAM and weights.")
 
 
-def process(raw: Path, out: Path, height: float, cut: float, keep: bool, profile) -> dict:
+def process(raw: Path, out: Path, height: float, cut: float, keep: bool, profile,
+            *, solidify: bool = False, level_tilt: bool = False,
+            target_faces: int | None = None, qem_bin: Path | None = None) -> dict:
     from u1tools.dfam import validate_mesh
     from u1tools.mesh import load_mesh, process_photo, split_bodies
     from u1tools.preview import render_views
 
     stl = out / "part.stl"
-    mesh = process_photo(raw, stl, height_mm=height, cut_mm=cut, keep_parts=keep)
+    mesh = process_photo(
+        raw, stl, height_mm=height, cut_mm=cut, keep_parts=keep,
+        solidify=solidify, level_tilt=level_tilt, target_faces=target_faces, qem_bin=qem_bin,
+    )
     review_source = stl
     parts = None
     if keep and mesh["input_bodies"] > 1:
@@ -139,8 +160,23 @@ def run(args: argparse.Namespace, root: Path) -> dict:
         "height_mm": args.height_mm, "cut_mm": args.cut_mm, "keep_parts": args.keep_parts,
         "printer": profile.name, "nozzle_mm": profile.nozzle_mm,
     }
-    if args.engine == "trellis2":
+    if args.engine in {"trellis2", "pixal3d", "direct3d"}:
         meta.update(seed=args.seed, resolution=args.resolution, weights_revision=trellis.WEIGHTS_REV)
+        if getattr(args, "fov", None) is not None:
+            meta["fov"] = args.fov
+        if getattr(args, "solidify", False):
+            meta["solidify"] = True
+            meta["level_tilt"] = bool(getattr(args, "level_tilt", False))
+        if getattr(args, "target_faces", None) is not None:
+            meta["target_faces"] = args.target_faces
+        if getattr(args, "coarse_mesh", None) is not None:
+            meta["coarse_mesh"] = str(args.coarse_mesh)
+        if getattr(args, "d3d_steps", None) is not None:
+            meta["d3d_steps"] = args.d3d_steps
+        if getattr(args, "d3d_cfg", None) is not None:
+            meta["d3d_cfg"] = args.d3d_cfg
+        if getattr(args, "d3d_max_tokens", None) is not None:
+            meta["d3d_max_tokens"] = args.d3d_max_tokens
     if args.dry_run:
         return {"ok": True, "dry_run": True, "route": choice, "input": meta, "approval_sha256": approval}
     if args.concept and args.approved_sha256 != approval:
@@ -161,7 +197,14 @@ def run(args: argparse.Namespace, root: Path) -> dict:
     (job / "job.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     _generate(args, root, job, names)
     raw = job / "raw.glb"
-    result = process(raw, out, args.height_mm, args.cut_mm, args.keep_parts, profile)
+    qem_bin = trellis.post_replay_binary(trellis.binary(root / ".venv-ai3d"))
+    result = process(
+        raw, out, args.height_mm, args.cut_mm, args.keep_parts, profile,
+        solidify=bool(getattr(args, "solidify", False)),
+        level_tilt=bool(getattr(args, "level_tilt", False)),
+        target_faces=getattr(args, "target_faces", None),
+        qem_bin=qem_bin,
+    )
     return {"raw": str(raw), "input": meta, **result}
 
 
@@ -175,6 +218,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--engine", choices=ENGINES, default="trellis2")
     p.add_argument("--resolution", type=int, choices=(512, 1024, 1536), default=1024, help="local only")
     p.add_argument("--seed", type=int, default=42, help="local only")
+    p.add_argument("--fov", type=float, help="camera vertical FoV in degrees (e.g. 30 for telephoto pixal3d)")
+    p.add_argument("--dump-bg", action="store_true", help="save BiRefNet foreground cutout in ai3d/cutout.png")
+    p.add_argument("--solidify", action="store_true", help="fill hollow narrow-band DC shell losslessly")
+    p.add_argument("--level-tilt", action="store_true", help="level a slightly tilted base during --solidify")
+    p.add_argument("--target-faces", type=int, help="optional GPU/C++ QEM decimation face target (e.g. 1200000)")
+    p.add_argument("--coarse-mesh", type=Path, help="coarse mesh input for direct3d refinement")
+    p.add_argument("--d3d-steps", type=int, help="Direct3D-V3 sampling steps (e.g. 14)")
+    p.add_argument("--d3d-cfg", type=float, help="Direct3D-V3 guidance scale (e.g. 5.0)")
+    p.add_argument("--d3d-max-tokens", type=int, help="Direct3D-V3 token cap (<65535, default 56000 at >=1024)")
     p.add_argument("--concept", action="store_true", help="require approval of a generated concept")
     p.add_argument("--approved-sha256")
     p.add_argument("--allow-paid-cloud", action="store_true", help="consent to upload and billing for this job")

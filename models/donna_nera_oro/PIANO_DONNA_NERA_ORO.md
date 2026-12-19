@@ -76,6 +76,44 @@ Obiettivo condiviso: non accontentarsi di un generatore one-shot DINOv3 a scatol
 
 ---
 
+## Diario di Collaudo & Breakthrough — Sessione 2 (2026-12-19, RTX 3090 vs Cloud Rodin)
+
+### 1. Riferimenti Cloud acquisiti su questo branch (`rodin_mv` e `rodin_orig_mcp`)
+- **`rodin_mv/` (`~9 / 10`):** generato su Rodin Gen-2.5 Multi-View dai 4 clay `input_butterflies/` (`part.3mf` 150 mm, ~998K triangoli, farfalla saldata, base piatta).
+- **`rodin_orig_mcp/` (`10 / 10`):** generato su Rodin MCP direttamente dalle foto originali nero-oro (`part.3mf` 150 mm, ~13,0 MB, corpo unico watertight, base piatta, massima fedeltà anatomica e facciale).
+
+### 2. Showdown Locale completo su RTX 3090 (solo pesi aperti conformi UE — zero Hunyuan3D)
+
+Scaricati e verificati via SHA-256 in `.venv-ai3d/weights/b351a711f70f/` i 4 GGUF di **Pixal3D** (`vegax87/Pixal3D`, 8,24 GB — proiezione pixel *view-aligned*) e i 4 GGUF di **Direct3D-V3** (`ilintar/direct3d-v3-gguf`, MIT, 10,81 GB — *sparse surface refinement*). Compilato inoltre un renderer differenziabile nativo CUDA SM 86 (`invrender_cuda.cu`, flat-face normals + SSAO + LargeSteps PCG) per testare la raffinazione attiva da pixel.
+
+| Run locale (RTX 3090) | Motore / Config | Tempo | Triangoli / Volume / Base | Voto & esito visivo onesto |
+| --- | --- | --- | --- | --- |
+| `run_PIXAL3D_bf_1024_s42` | Pixal3D `1024`, `--fov 49.13` | `5,2 min` | `4,30M` · `wt=True` | Salta subito sopra TRELLIS.2 su volto/seno, ma 3/5 farfalle e frame `.post` Y-up ruotato (bug individuato e corretto!). |
+| `run_PIXAL3D_bf_1536_upright` | Pixal3D `1536`, `--fov 49.13`, fix Y-up | `9,3 min` | `5,54M` · `16,6 cm³` (cavo) · `bed 22,7 mm²` | **5/5 farfalle**, pelle di porcellana, volto molto vicino a `rodin_mv`; base inclinata `~4–5°` dal FoV default `49.13°` e guscio sottile cavo (`~0,3 mm`). |
+| **`run_PIXAL3D_bf_1536_fov30_SOLID`** *(VINCITORE LOCALE)* | **Pixal3D `1536`, `--fov 30`, `--band 1` + solidificazione lossless** | **`10,5 min` GPU + `65 s` CPU** | **`6,23M` · `248,6 cm³` · `bed 1.801 mm²` · `wt=True` · `edge p50/p95/p99 = 0,145/0,682/1,233 mm`** | **`~8,5 / 10` (confermato dall'utente):** *"volto, labbra, naso, mento, seno scoperto e cascata di capelli sono praticamente allo stesso livello di `rodin_mv`"*. Base piatta a **`0,0°`**; 4/5 farfalle nette (la farfalla alta a sx si fonde leggermente nei boccioli). |
+| **`run_PIXAL3D_bf_1536_fov30_QEM12M`** *(PRINT-READY CLI)* | **`u1 mesh solidify --target-faces 1200000 --height-mm 150` (solidificazione + GPU QEM `post-replay` + re-seat base)** | **`104 s` totali (QEM GPU `3,0 s`)** | **`1,15M` (`part.3mf` `13,82 MB`) · `248,6 cm³` · `bed 1.825,9 mm²` · `wt=True`** | **Visivamente indistinguibile dal `6,23M`** su viso, porcellana pelle, seno, capelli e retro; base circolare perfettamente piana e peso `.3mf` identico a Rodin (`13,8 MB` vs `13,0 MB`). |
+| `run_D3DV3_bf_1024_s42` | Direct3D-V3 puro `1024³`, `cfg=7.0`, `10 step`, `max_tokens=56000` | `11,9 min` | `9,75M` (sparse MC) | **5/5 farfalle affilatissime** e base piana solida, ma micro-rugosità/grinze visibili su guance e petto. |
+| `run_COMBO_MV4_D3DV3_1024` | **MV4 (4 viste) → Direct3D-V3 `1024³` (`--coarse-mesh`, `cfg=5.0`, `14 step`, `56000` tok)** | `13,0 min` | `7,30M` | **Miglior combo 360° (`~8 / 10`):** 5/5 farfalle con nervature nitide, profilo 3/4 `right.jpg` e taglio braccio esatti, base piatta `0,0°`, micro-increspatura residua sulle guance (~80% ridotta vs `cfg=7.0`). |
+| `run_COMBO_PIXAL3D_D3DV3_1024` | Pixal3D coarse → Direct3D-V3 `1024³` (`cfg=5.0`, `14 step`) | `13,5 min` | `8,18M` | Fronte nitido ma artefatti/grumi sui capelli posteriori. |
+| `run_INVRENDER_MV4_v1→v4` | Differentiable Inverse Rendering nativo CUDA SM 86 (flat-face + SSAO + LargeSteps PCG) su MV4 QEM `739K` | `~107 s` | `739K` | Porta `MV4` da `5/10` a `~6,5/10` con superficie pulita; applicato invece sopra `MV4→D3DV3` (`run_ULTIMATE_MV4_D3DV3_INVRENDER`) peggiora il dettaglio nitido per micro-frammenti staccati che distorcono la silhouette chamfer. |
+
+Tavola comparativa visiva salvata in [CONFRONTO_LOCALE_VS_RODIN.png](CONFRONTO_LOCALE_VS_RODIN.png).
+
+### 3. Perfezionamenti promossi nella CLI `u1` (`src/u1tools/`)
+Tutte le scoperte validate in Sessione 2 sono ora integrate e coperte da test automatici (`pytest` 90/90 verdi):
+1. **Supporto nativo `--engine pixal3d` e `--engine direct3d`** in `u1 photo`, `u1 route` e `u1 doctor` (`tiers.ai3d_local_pixal3d`, `tiers.ai3d_local_direct3d`), con `--fov`, `--dump-bg` (salva `ai3d/cutout.png` per ispezione maschera BiRefNet), `--coarse-mesh`, `--d3d-steps`, `--d3d-cfg` e tetto sicuro `--d3d-max-tokens 56000` (`< 65.535` CUDA `gridDim`).
+2. **Fix nativo frame Y-up per Pixal3D** in `trellis.post_to_glb(..., y_up=True)`.
+3. **Solidificazione interna lossless (`u1 mesh solidify` / `u1 photo --solidify`):** riempie le fette 2D lungo Z, erode il nucleo interno (chiusura per-fetta alla base per non bucare la gola del piedistallo) e lo unisce via `manifold3d` senza toccare 1 singolo vertice della pelle esterna.
+4. **Decimazione GPU/C++ QEM pulita (`--target-faces 1200000`):** usa `post-replay.exe --no-remesh` in modalità OBJ pura `v`/`f` (aggira il bug MSVC sui `.post`, ~3 s su RTX 3090) seguita da micro-spianatura della base a `Z=0` per mantenere area di appoggio e watertightness con peso file paragonabile a Rodin.
+
+### 4. Prossimo traguardo — Sessione 3: test sulle foto originali nero e oro vs `rodin_orig_mcp` (`10 / 10`)
+Con la pipeline perfezionata integrata in `u1`:
+1. **Audit cutout (`--dump-bg`)** sulle foto originali nero-oro (verifica che BiRefNet non mangi ciocche nere lucide e confronto A/B con eventuale recupero leggero ombre).
+2. **Calibrazione `--fov` a `1024` (~5 min) → spinta `Pixal3D 1536` + `--solidify` + `--target-faces 1200000`** (eventuale confronto `MV → Direct3D-V3` se fornite più foto originali).
+3. **Confronto diretto 7 viste + tavola affiancata** contro `rodin_orig_mcp` (`10 / 10`) e handoff `.3mf` per Snapmaker Orca (`T0` = Toolhead 1).
+
+---
+
 ## Dove dobbiamo arrivare (Obiettivo Finale & Criteri di Successo)
 
 **Traguardo:** produrre una **Scultura Donna Nera e Oro alta `150 mm`** stampata monocolore nero sulla **Snapmaker U1** e dorata a mano sulle farfalle che sia **visivamente uguale o superiore alle foto di riferimento** — sfruttando al massimo i 24 GB della **RTX 3090** (inclusa spinta **`--multiview` a 360°** e test **`1536`**).

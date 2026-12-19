@@ -90,6 +90,8 @@ def _optional_status(root: Path) -> dict:
     code, version, _ = _run([nvcc, "--version"]) if nvcc else (1, "", "")
     cli = trellis.probe(trellis.binary(env))
     missing = trellis.missing_weights(env)
+    pixal3d_missing = trellis.missing_model_weights(env, "pixal3d")
+    direct3d_missing = trellis.missing_model_weights(env, "direct3d")
     cloud = False
     if py.is_file():
         cloud = _run([str(py), "-I", "-c",
@@ -104,6 +106,8 @@ def _optional_status(root: Path) -> dict:
         "ai3d": {
             "python": str(py) if py.is_file() else None,
             "local": {"engine": "trellis2", "cli": cli, "missing_weights": missing,
+                      "pixal3d_missing_weights": pixal3d_missing,
+                      "direct3d_missing_weights": direct3d_missing,
                       "driver_too_old_for_prebuilt": trellis.driver_too_old(nvidia["devices"]),
                       "max_vram_mib": max((gpu["vram_mib"] for gpu in nvidia["devices"]), default=0)},
             "cloud": {"engine": "fal-meshy", "packages": cloud,
@@ -295,11 +299,14 @@ def collect(root: Path | None = None) -> dict[str, Any]:
     ai = optional["ai3d"]
     mesh_ready = core_ok and optional["manifold3d"]
     local = ai["local"]
-    local_ready = bool(mesh_ready and ai["python"] and local["cli"]["ok"]
-                       and local["max_vram_mib"] and not local["missing_weights"])
+    local_base_ready = bool(mesh_ready and ai["python"] and local["cli"]["ok"] and local["max_vram_mib"])
+    local_ready = bool(local_base_ready and not local["missing_weights"])
     if local["driver_too_old_for_prebuilt"] and not os.getenv("U1_TRELLIS_BIN") and not local["cli"]["multiview"]:
         warnings.append("The managed CUDA 13 runtime needs NVIDIA driver branch 580 or newer.")
+        local_base_ready = False
         local_ready = False
+    pixal3d_ready = bool(local_base_ready and local["cli"].get("models") and not local["pixal3d_missing_weights"])
+    direct3d_ready = bool(local_base_ready and local["cli"].get("models") and not local["direct3d_missing_weights"])
     cloud_ready = mesh_ready and ai["cloud"]["packages"] and ai["cloud"]["key_configured"]
     cad_ready = core_ok and (bool(scad_info and scad_info["ok"]) or optional["build123d"])
     if local["max_vram_mib"] and local["max_vram_mib"] < 24 * 1024:
@@ -348,6 +355,8 @@ def collect(root: Path | None = None) -> dict[str, Any]:
             "mesh_voxel": mesh_ready and optional["voxel"],
             "ai3d_local": local_ready,
             "ai3d_local_multiview": local_ready and local["cli"]["multiview"],
+            "ai3d_local_pixal3d": pixal3d_ready,
+            "ai3d_local_direct3d": direct3d_ready,
             "ai3d_cloud": cloud_ready,
             "slicing": slicing_ready,
             "slicer_gui": active_slicer_bin is not None,
