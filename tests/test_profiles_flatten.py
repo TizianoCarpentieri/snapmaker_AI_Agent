@@ -83,3 +83,42 @@ def test_sync_profiles_matches_and_saves_flattened(tmp_path, monkeypatch):
     assert len(res["filaments"]) == 1 and Path(res["filaments"][0]).is_file()
     assert "inherits" not in json.loads(Path(res["machine"]).read_text(encoding="utf-8"))
     assert (tmp_path / "profiles" / "local" / "snapmaker-u1" / "manifest.json").is_file()
+
+
+def test_sync_profiles_reads_utf8_bom_snapmaker_orca_profiles(tmp_path, monkeypatch):
+    """Snapmaker Orca 2.4.2 ships official U1 JSON profiles with UTF-8 BOM."""
+    src = tmp_path / "vendor"
+    (src / "machine").mkdir(parents=True)
+    (src / "process").mkdir(parents=True)
+    (src / "filament").mkdir(parents=True)
+
+    (src / "machine" / "u1.json").write_text(
+        json.dumps({"type": "machine", "name": "Snapmaker U1 (0.4 nozzle)", "instantiation": "true", "nozzle_type": "stainless_steel"}),
+        encoding="utf-8-sig",
+    )
+    # Distractor without BOM (e.g. another printer) must NOT beat the real BOM U1 profile.
+    (src / "process" / "m1.json").write_text(
+        json.dumps({"type": "process", "name": "0.20mm Standard @M1", "instantiation": "true", "layer_height": "0.20"}),
+        encoding="utf-8",
+    )
+    (src / "process" / "u1_020.json").write_text(
+        json.dumps({"type": "process", "name": "0.20mm Standard @Snapmaker U1 (0.4 nozzle)", "instantiation": "true", "layer_height": "0.20"}),
+        encoding="utf-8-sig",
+    )
+    # Abrasive specialty PLA-CF (shorter name) must NOT beat standard PLA on default sync.
+    (src / "filament" / "pla_cf.json").write_text(
+        json.dumps({"type": "filament", "name": "Snapmaker PLA-CF @U1 0.4 nozzle", "instantiation": "true", "filament_density": ["1.24"]}),
+        encoding="utf-8-sig",
+    )
+    (src / "filament" / "pla_u1.json").write_text(
+        json.dumps({"type": "filament", "name": "Snapmaker PLA Basic @U1 0.4 nozzle", "instantiation": "true", "filament_density": ["1.24"]}),
+        encoding="utf-8-sig",
+    )
+
+    monkeypatch.setenv("U1_PROFILE_PATH", str(tmp_path / ".u1" / "profile.json"))
+    res = sync_profiles(root=tmp_path, profile=PrinterProfile(), source_dirs=[src], save_to_profile=False)
+    assert res["ok"] is True
+    proc = json.loads(Path(res["process"]).read_text(encoding="utf-8"))
+    assert proc["name"] == "0.20mm Standard @Snapmaker U1 (0.4 nozzle)"
+    fil = json.loads(Path(res["filaments"][0]).read_text(encoding="utf-8"))
+    assert fil["name"] == "Snapmaker PLA Basic @U1 0.4 nozzle"

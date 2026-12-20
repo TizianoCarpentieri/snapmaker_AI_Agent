@@ -39,7 +39,7 @@ def index_profile_dirs(dirs: list[Path]) -> dict[str, Any]:
             continue
         for json_path in sorted(root_dir.rglob("*.json")):
             try:
-                data = json.loads(json_path.read_text(encoding="utf-8"))
+                data = json.loads(json_path.read_text(encoding="utf-8-sig"))
             except Exception:
                 continue
             if not isinstance(data, dict):
@@ -98,7 +98,7 @@ def flatten_profile_data(
     by_type_name = index["by_type_name"]
     by_name = index["by_name"]
 
-    raw_target = json.loads(target_path.read_text(encoding="utf-8"))
+    raw_target = json.loads(target_path.read_text(encoding="utf-8-sig"))
     if not isinstance(raw_target, dict):
         raise ValueError(f"{target_path} does not contain a JSON object")
 
@@ -195,14 +195,22 @@ def _default_search_dirs(profile: PrinterProfile) -> list[Path]:
     return dirs
 
 
+_SPECIALTY_FILAMENT_TOKENS = ("-cf", "-gf", "support", "glow", "wood", "marble", "silk")
+
+
 def _score_match(entry: dict[str, Any], queries: list[str]) -> int:
     name_low = entry["name"].lower()
+    queries_low = " ".join(q.lower() for q in queries if q)
     score = 0
     if entry.get("instantiation"):
         score += 10
     for q in queries:
         if q and q.lower() in name_low:
             score += 20
+    if entry.get("type") == "filament":
+        for tok in _SPECIALTY_FILAMENT_TOKENS:
+            if tok in name_low and tok not in queries_low:
+                score -= 15
     return score
 
 
@@ -253,8 +261,8 @@ def sync_profiles(
 
     nozzle_str = f"{profile.nozzle_mm:g}"
     m_queries = [machine_query] if machine_query else [profile.expected_printer_id_contains or profile.name, nozzle_str]
-    p_queries = [process_query] if process_query else ["0.20", "standard", profile.expected_printer_id_contains or profile.name]
-    f_queries = [filament_query] if filament_query else ["PLA", profile.vendor if profile.vendor != "generic" else "generic"]
+    p_queries = [process_query] if process_query else ["0.20", "standard", profile.expected_printer_id_contains or profile.name, nozzle_str]
+    f_queries = [filament_query] if filament_query else ["PLA", profile.vendor if profile.vendor != "generic" else "generic", nozzle_str]
 
     m_src = _pick_best(entries, "machine", [q for q in m_queries if q])
     p_src = _pick_best(entries, "process", [q for q in p_queries if q])
