@@ -239,7 +239,7 @@ def install_slicer_mac(slicer_type: str, dest_dir: Path) -> Path:
 def install_slicer_win(slicer_type: str, dest_dir: Path) -> Path:
     if slicer_type == "snapmaker-orca":
         urls = resolve_github_release_urls(SNAPMAKER_ORCA_REPO, ("win", "portable", ".zip"), SNAPMAKER_ORCA_FALLBACK_WIN)
-        names = ("Snapmaker_Orca.exe", "orca-slicer.exe", "OrcaSlicer.exe")
+        names = ("Snapmaker_Orca.exe", "snapmaker-orca.exe", "orca-slicer.exe", "OrcaSlicer.exe")
     else:
         urls = resolve_github_release_urls(ORCASLICER_REPO, ("win", "portable", ".zip"))
         names = ("orca-slicer.exe", "OrcaSlicer.exe")
@@ -315,15 +315,17 @@ def detect_slicers(apps: Path | None = None) -> dict[str, Path]:
 
     specs: dict[str, tuple[tuple[str, ...], list[Path], tuple[str, ...]]] = {
         "snapmaker-orca": (
-            ("Snapmaker_Orca", "Snapmaker_Orca.exe"),
+            ("Snapmaker_Orca", "snapmaker-orca", "Snapmaker_Orca.exe", "snapmaker-orca.exe"),
             [
                 Path("/Applications/Snapmaker Orca.app/Contents/MacOS/Snapmaker_Orca"),
                 home / "Applications/Snapmaker Orca.app/Contents/MacOS/Snapmaker_Orca",
                 apps / "Snapmaker Orca.app" / "Contents" / "MacOS" / "Snapmaker_Orca",
                 pf / "Snapmaker Orca" / "Snapmaker_Orca.exe",
+                pf / "Snapmaker Orca" / "snapmaker-orca.exe",
                 local / "Programs" / "Snapmaker Orca" / "Snapmaker_Orca.exe",
+                local / "Programs" / "Snapmaker Orca" / "snapmaker-orca.exe",
             ],
-            ("Snapmaker_Orca.exe",),
+            ("Snapmaker_Orca.exe", "snapmaker-orca.exe"),
         ),
         "orcaslicer": (
             ("orca-slicer", "orcaslicer", "OrcaSlicer", "orca-slicer.exe", "OrcaSlicer.exe"),
@@ -467,6 +469,9 @@ def install_vscode_extensions() -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Bootstrap 3D Printer AI Agent (macOS / Windows / Linux)")
     parser.add_argument("--skip-apps", action="store_true", help="do not download OpenSCAD or any slicer")
+    parser.add_argument("--skip-openscad", action="store_true", help="do not download OpenSCAD")
+    parser.add_argument("--pack", action="append", default=[], choices=("cad", "mesh-edit", "ai3d-local", "ai3d-cloud"),
+                        help="additional pack to install via u1 setup-pack (repeatable)")
     parser.add_argument("--skip-orca", action="store_true", help="(default) do not download Snapmaker Orca")
     parser.add_argument(
         "--with-orca",
@@ -489,7 +494,10 @@ def main() -> int:
     if not (ROOT / ".venv").exists():
         _run([uv, "venv", "--python", "3.12", str(ROOT / ".venv")])
     py = ROOT / ".venv" / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python")
-    _run([uv, "pip", "install", "-p", str(py), "-e", ".[cad,dev]"])
+    _run([uv, "pip", "install", "-p", str(py), "-e", ".[dev]"])
+    for pack in dict.fromkeys(args.pack):
+        log(f"Installing optional pack {pack}")
+        _run([str(py), str(ROOT / "scripts" / "u1"), "setup-pack", pack])
 
     dest = apps_dir()
     dest.mkdir(parents=True, exist_ok=True)
@@ -497,16 +505,17 @@ def main() -> int:
     slicers = detect_slicers(dest)
 
     if not args.skip_apps:
-        if openscad is None:
-            log("Installing OpenSCAD (required to generate models)")
-            if sys.platform == "darwin":
-                openscad = install_openscad_mac(dest / "OpenSCAD.app")
-            elif os.name == "nt":
-                openscad = install_openscad_win(dest / "OpenSCAD")
+        if not args.skip_openscad:
+            if openscad is None:
+                log("Installing OpenSCAD for parametric CAD")
+                if sys.platform == "darwin":
+                    openscad = install_openscad_mac(dest / "OpenSCAD.app")
+                elif os.name == "nt":
+                    openscad = install_openscad_win(dest / "OpenSCAD")
+                else:
+                    warn(f"Linux: install OpenSCAD manually ({_linux_openscad_hint()}), then re-run doctor")
             else:
-                warn(f"Linux: install OpenSCAD manually ({_linux_openscad_hint()}), then re-run doctor")
-        else:
-            log(f"OpenSCAD already present: {openscad}")
+                log(f"OpenSCAD already present: {openscad}")
 
         want_slicer = args.install_slicer or ("snapmaker-orca" if args.with_orca and not args.skip_orca else None)
         if want_slicer:

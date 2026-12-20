@@ -71,6 +71,12 @@ def _parse_tool_index(tool: str) -> int | None:
     return None
 
 
+def _resolve_part(toolmap: Path, path: str) -> Path:
+    """Prefer the sibling verified in preview and DfAM over an unrelated CWD file."""
+    relative = toolmap.parent / path
+    return (relative if relative.is_file() else Path(path)).resolve()
+
+
 def _build_model_settings_xml(entries: list[dict[str, Any]]) -> str:
     """Build OrcaSlicer / Snapmaker Orca / Bambu Studio / PrusaSlicer model_settings.config."""
     blocks: list[str] = []
@@ -142,9 +148,7 @@ def assemble(
                 "error": f"{len(distinct_tools)} distinct filaments exceed {profile.name} limit ({max_ext})",
             }
 
-        stl = Path(obj["path"])
-        if not stl.is_file():
-            stl = (toolmap_path.parent / obj["path"]).resolve()
+        stl = _resolve_part(toolmap_path, obj["path"])
         if not stl.is_file():
             return {"ok": False, "tool": "u1-assemble", "error": f"missing STL: {obj.get('path')}"}
 
@@ -350,9 +354,7 @@ def handoff(
             spec_in = json.loads(src.read_text(encoding="utf-8"))
             title = name or str(spec_in.get("title") or src.stem)
             for item in spec_in.get("objects") or spec_in.get("parts") or []:
-                p = Path(item["path"])
-                if not p.is_file():
-                    p = (src.parent / item["path"]).resolve()
+                p = _resolve_part(src, item["path"])
                 merged = dict(item)
                 merged["path"] = str(p)
                 raw_objects.append(merged)

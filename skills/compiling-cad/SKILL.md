@@ -23,7 +23,7 @@ Stdout = un JSON. `ok: false` → usa `error` / `stderr` per la correzione. Non 
 
 ## Regole
 
-- Default engine: **OpenSCAD**. build123d/CadQuery solo se l’ambiente `doctor` dice `ok_for_build123d` o l’utente lo chiede.
+- Verifica `doctor.openscad.ok` per OpenSCAD. Per build123d richiedi `doctor.build123d`, altrimenti usa `u1 setup-pack cad`. `ok_for_build123d` riguarda solo la versione Python. CadQuery richiede installazione separata.
 - Parametrico: quote in testa al file, millimetri, niente magie.
 - Max **3** tentativi sullo stesso errore. Poi `HUMAN_REVIEW`.
 - Non “aggiustare” un STL a mano. Non inventare vertici.

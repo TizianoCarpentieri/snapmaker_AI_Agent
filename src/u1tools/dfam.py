@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import json
+import math
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +17,63 @@ SAFE_BED = (250.0, 250.0, 250.0)
 OVERHANG_DEG = 45.0
 MIN_WALL_MM = 0.8
 NOZZLE_MM = 0.4
+
+
+@dataclass
+class _Body:
+    mesh: Any
+    name: str
+    color: str = "#8AB5C1"
+    tool: str | None = None
+
+
+def _load_bodies(path: Path) -> list[_Body]:
+    """Keep the original coordinates and part order for DfAM and preview."""
+    from u1tools.mesh import load_mesh
+
+    if path.suffix.lower() != ".json":
+        return [_Body(load_mesh(path), path.stem)]
+    spec = json.loads(path.read_text(encoding="utf-8-sig"))
+    items = spec.get("objects") or spec.get("parts")
+    if not isinstance(items, list) or not items:
+        raise ValueError("toolmap must contain a non-empty objects[]")
+    result = []
+    for item in items:
+        src = path.parent / (item.get("path") or item["src"])
+        result.append(_Body(
+            load_mesh(src), str(item.get("name") or src.stem),
+            str(item.get("color") or "#CCCCCC"), str(item.get("tool") or "").upper() or None,
+        ))
+    return result
+
+
+def _decorative_strategy(nozzle: float, wall: float, supports: bool, tools: int) -> dict[str, Any]:
+    """Slicer comparison candidates only. Never change a process profile or geometry."""
+    layer = round(nozzle * 0.3, 3)
+    return {
+        "scope": "Non-load-bearing art only. Trial settings, subject to the printer and material preset.",
+        "detail_layer_mm": layer,
+        "wall_loops": max(3, math.ceil(wall / nozzle)),
+        "top_bottom_layers": max(4, math.ceil(wall / layer)),
+        "infill_trials_pct": [5, 10],
+        "hollow": (
+            "Try 0% infill only after checking every closing layer for unsupported spans. "
+            "For a sphere compare two hollow hemispheres printed rim down. Check the crown and joint."
+        ),
+        "surface": (
+            "Move the seam off the visible face. Use finer layers on curves, coarser on straight sections. "
+            + ("Reorient or split before adding local supports away from detail." if supports else
+               "Inspect islands and bridges in the sliced layers before ruling out supports.")
+        ),
+        "details": (
+            "Check fine and detached features individually. Thicken fragile connections or print separately."
+            + (" Keep separate bodies aligned and compare tool changes and purge waste." if tools > 1 else "")
+        ),
+        "compare": (
+            "Compare the sliced surface, closure, supports, time and grams on the same printer preset. "
+            "Reject missing detail or unsupported roofs before choosing the lighter, faster variant."
+        ),
+    }
 
 
 def validate_mesh(
@@ -40,20 +100,23 @@ def validate_mesh(
     nominal_bed = tuple(float(x) for x in (bed_mm or profile.bed_mm))
     safe_bed = tuple(float(x) for x in (safe_bed_mm or profile.safe_bed_mm))
     nozzle = float(nozzle_mm if nozzle_mm is not None else profile.nozzle_mm)
-    min_wall_threshold = float(min_wall_mm if min_wall_mm is not None else round(nozzle * 2.0, 3))
+    nominal_wall = round(nozzle * 2.0, 3)
+    if nozzle_mm is None:
+        nominal_wall = max(nominal_wall, profile.min_wall_mm)
+    min_wall_threshold = float(min_wall_mm if min_wall_mm is not None else nominal_wall)
     overhang_limit = float(overhang_deg if overhang_deg is not None else profile.overhang_deg)
 
     path = path.resolve()
     if not path.is_file():
         return {"ok": False, "tool": "u1-dfam", "error": f"mesh not found: {path}"}
 
-    loaded = trimesh.load(path, force="mesh")
-    if isinstance(loaded, trimesh.Scene):
-        loaded = loaded.dump(concatenate=True)
-    if not isinstance(loaded, trimesh.Trimesh):
-        return {"ok": False, "tool": "u1-dfam", "error": "file did not load as a triangle mesh"}
-
-    mesh: trimesh.Trimesh = loaded
+    if not (math.isfinite(nozzle) and nozzle >= 0.01 and math.isfinite(min_wall_threshold) and min_wall_threshold > 0):
+        return {"ok": False, "tool": "u1-dfam", "error": "invalid nozzle or wall threshold"}
+    try:
+        bodies = _load_bodies(path)
+        mesh = bodies[0].mesh if len(bodies) == 1 else trimesh.util.concatenate([p.mesh for p in bodies])
+    except Exception as exc:
+        return {"ok": False, "tool": "u1-dfam", "error": f"cannot read geometry: {exc}"}
     issues: list[dict[str, Any]] = []
     bbox = mesh.bounds
     size = (mesh.extents if mesh.extents is not None else np.zeros(3)).tolist()
@@ -90,7 +153,7 @@ def validate_mesh(
         issues.append({"code": "not_watertight", "severity": "error", "detail": "mesh is not manifold/watertight"})
     if not winding:
         issues.append({"code": "bad_winding", "severity": "error", "detail": "inconsistent face winding / inverted normals"})
-    if watertight and volume <= 0:
+    if watertight and any(body.mesh.volume <= 0 for body in bodies):
         issues.append({"code": "non_positive_volume", "severity": "error", "detail": f"volume={volume}"})
 
     # Overhangs & bed contact area.
@@ -100,8 +163,8 @@ def validate_mesh(
     # 0° = facing up, 90° = vertical wall, 135° = 45° overhang, 180° = facing down.
     overhang_mask = angle_from_up > (90.0 + overhang_limit)
     zmin = float(mesh.bounds[0, 2])
-    centroids = mesh.triangles_center
-    on_bed = np.abs(centroids[:, 2] - zmin) < 0.2
+    # A shallow curved surface (e.g. the pole of a sphere) is not a flat footprint.
+    on_bed = np.all(mesh.triangles[:, :, 2] <= zmin + 1e-5, axis=1)
     facing_down = dots < -0.95
     bed_contact_mask = on_bed & facing_down
     bed_contact_area = float(mesh.area_faces[bed_contact_mask].sum()) if bed_contact_mask.any() else 0.0
@@ -141,15 +204,30 @@ def validate_mesh(
 
     min_wall = None
     wall_at = None
-    if watertight and mesh.faces.shape[0] > 0:
-        min_wall, wall_at = _min_wall_mm(mesh, seed=seed)
-        if min_wall is not None and min_wall < min_wall_threshold:
+    body_reports = []
+    for body in bodies:
+        if body.tool and body.tool not in profile.valid_tools():
+            issues.append({"code": "invalid_tool", "severity": "error",
+                           "detail": f"{body.name}: {body.tool} unavailable on {profile.name}"})
+        # A tiny wing in a toolmap must receive the same sampling budget as the whole sculpture.
+        thickness, at = _min_wall_mm(body.mesh, seed=seed) if body.mesh.is_watertight else (None, None)
+        body_reports.append({"name": body.name, "tool": body.tool,
+                             "touchscreen": profile.tool_info(body.tool)["display"]
+                             if body.tool in profile.valid_tools() else None,
+                             "min_wall_mm": None if thickness is None else round(thickness, 3),
+                             "min_wall_at_mm": at})
+        if thickness is None and body.mesh.is_watertight:
+            issues.append({"code": "wall_unmeasured", "severity": "warning",
+                           "detail": f"{body.name}: no reliable opposing-wall sample. Inspect sliced layers."})
+        if thickness is not None and (min_wall is None or thickness < min_wall):
+            min_wall, wall_at = thickness, at
+        if thickness is not None and thickness + 1e-5 < min_wall_threshold:
             issues.append(
                 {
                     "code": "thin_wall",
                     "severity": "error",
                     "detail": (
-                        f"min wall ≈ {min_wall:.2f} mm at {wall_at} "
+                        f"{body.name}: min wall ≈ {thickness:.2f} mm at {at} "
                         f"(need ≥ {min_wall_threshold:.2f} mm for {nozzle} mm nozzle / 2 perimeters)"
                     ),
                 }
@@ -187,11 +265,13 @@ def validate_mesh(
         "min_wall_at_mm": wall_at,
         "min_wall_threshold_mm": min_wall_threshold,
         "nozzle_mm": nozzle,
+        "bodies": body_reports,
+        "decorative_strategy": _decorative_strategy(nozzle, min_wall_threshold, needs_supports, profile.extruders),
         "issues": issues,
         "hint": (
             None
             if not issues
-            else "Fix errors in CAD (outer loop). Warnings may be accepted if you declare supports/orientation."
+            else "Fix errors in CAD or mesh. Review warnings and inspect the sliced layers."
         ),
     }
     return report
@@ -281,6 +361,41 @@ def _raycast_numpy_fallback(mesh, origins, directions):
     return np.asarray(locs, dtype=np.float64), np.asarray(ray_ids, dtype=np.int64), np.asarray(tri_ids, dtype=np.int64)
 
 
+def _first_hits(mesh, origins, directions):
+    """Keep triangle IDs across the native acceleration structure, or batch the R-tree queries."""
+    import numpy as np
+
+    if len(mesh.faces) > 5000:
+        try:
+            import manifold3d as md
+
+            solid = md.Manifold(md.Mesh64(
+                np.ascontiguousarray(mesh.vertices, dtype=np.float64),
+                np.ascontiguousarray(mesh.faces, dtype=np.uint64),
+                face_id=np.arange(len(mesh.faces), dtype=np.uint64),
+            ))
+            if not solid.is_empty() and solid.status() == md.Error.NoError:
+                endpoints = origins + directions * (mesh.scale + 1)
+                hits = []
+                for i, (start, end) in enumerate(zip(origins, endpoints)):
+                    ray = solid.ray_cast(start, end)
+                    if ray:
+                        hits.append((ray[0].position, i, ray[0].face_id))
+                if hits:
+                    return tuple(np.asarray(column) for column in zip(*hits))
+        except (ImportError, AttributeError, TypeError, ValueError, RuntimeError):
+            # Older manifold3d builds do not offer Mesh64 / ray_cast.
+            pass
+
+    batch = max(1, 200_000 // len(mesh.faces))
+    chunks = []
+    for start in range(0, len(origins), batch):
+        span = slice(start, start + batch)
+        loc, ray, face = mesh.ray.intersects_location(origins[span], directions[span], multiple_hits=False)
+        chunks.append((loc, ray + start, face))
+    return tuple(np.concatenate(column) for column in zip(*chunks))
+
+
 def _min_wall_mm(
     mesh,
     samples: int = 600,
@@ -305,7 +420,7 @@ def _min_wall_mm(
     normals = mesh.face_normals[face_idx]
     origins = points - normals * 1e-3
     try:
-        hits = mesh.ray.intersects_location(ray_origins=origins, ray_directions=-normals, multiple_hits=False)
+        hits = _first_hits(mesh, origins, -normals)
     except Exception:
         if len(mesh.faces) <= 5000:
             hits = _raycast_numpy_fallback(mesh, origins, -normals)
@@ -319,24 +434,15 @@ def _min_wall_mm(
     src_normals = normals[index_ray]
     hit_normals = mesh.face_normals[index_tri]
 
-    # Build fast lookup of face-adjacency pairs (triangles sharing an edge) to ignore corner grazing.
-    adj_set: set[tuple[int, int]] = set()
-    try:
-        for a, b in mesh.face_adjacency:
-            ia, ib = int(a), int(b)
-            adj_set.add((ia, ib))
-            adj_set.add((ib, ia))
-    except Exception:
-        pass
-
-    dists = np.linalg.norm(locations - origins[index_ray], axis=1)
+    # Test adjacency only for the sampled pairs. Building the complete Python
+    # adjacency set can cost hundreds of MB on an image-generated sculpture.
+    same_vertex = mesh.faces[src_tri, :, None] == mesh.faces[index_tri, None, :]
+    non_adjacent = same_vertex.any(axis=2).sum(axis=1) < 2
+    # The numerical nudge into the surface isn't part of the measured thickness.
+    dists = np.linalg.norm(locations - points[index_ray], axis=1)
     dots = np.einsum("ij,ij->i", src_normals, hit_normals)
 
-    non_adjacent = np.array(
-        [(int(s) != int(t)) and ((int(s), int(t)) not in adj_set) for s, t in zip(src_tri, index_tri)],
-        dtype=bool,
-    )
-    mask = (dists > 0.05) & (dots < opposing_dot_max) & non_adjacent
+    mask = (dists > 1e-3) & (dots < opposing_dot_max) & non_adjacent
     if not np.any(mask):
         return None, None
 

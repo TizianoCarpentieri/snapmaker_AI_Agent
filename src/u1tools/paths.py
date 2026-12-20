@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-REPO_MARKERS = ("pyproject.toml", "AGENT.md", "agent.md")
+REPO_MARKERS = ("pyproject.toml", "AGENTS.md")
 
 SLICER_DISPLAY_NAMES = {
     "snapmaker-orca": "Snapmaker Orca",
@@ -211,15 +211,17 @@ def detect_slicers() -> dict[str, dict[str, Any]]:
 
     specs: dict[str, tuple[tuple[str, ...], list[Path], tuple[str, ...]]] = {
         "snapmaker-orca": (
-            ("Snapmaker_Orca", "Snapmaker_Orca.exe"),
+            ("Snapmaker_Orca", "snapmaker-orca", "Snapmaker_Orca.exe", "snapmaker-orca.exe"),
             [
                 Path("/Applications/Snapmaker Orca.app/Contents/MacOS/Snapmaker_Orca"),
                 home / "Applications/Snapmaker Orca.app/Contents/MacOS/Snapmaker_Orca",
                 apps / "Snapmaker Orca.app" / "Contents" / "MacOS" / "Snapmaker_Orca",
                 pf / "Snapmaker Orca" / "Snapmaker_Orca.exe",
+                pf / "Snapmaker Orca" / "snapmaker-orca.exe",
                 local / "Programs" / "Snapmaker Orca" / "Snapmaker_Orca.exe",
+                local / "Programs" / "Snapmaker Orca" / "snapmaker-orca.exe",
             ],
-            ("Snapmaker_Orca.exe",),
+            ("Snapmaker_Orca.exe", "snapmaker-orca.exe"),
         ),
         "orcaslicer": (
             ("orca-slicer", "orcaslicer", "OrcaSlicer", "orca-slicer.exe", "OrcaSlicer.exe"),

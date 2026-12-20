@@ -5,17 +5,17 @@ description: Use when the user wants a 3D-printable part, OpenSCAD/CadQuery mode
 
 # Universal 3D Printing Pipeline
 
-L’utente potrebbe essere un principiante. Lingua semplice, **una domanda per volta**. Regole universali in `agent.md`, specifiche macchina nella scheda `profile.docs` (es. `printers/snapmaker_u1.md`).
+L’utente potrebbe essere un principiante. Lingua semplice, **una domanda per volta**. Contratto unico in `AGENTS.md`, regole universali in `docs/KNOWLEDGE.md`, specifiche macchina nella scheda `profile.docs` (es. `printers/snapmaker_u1.md`).
 
 ```text
 Richiesta (anche vaga)
   → Passo 0: se manca `.u1/profile.json`, segui `skills/configuring-printer/SKILL.md` (`u1 discover` → `u1 init`)
   → Passo 1 (discovery pezzo): a cosa serve? foto/URL? mm? colori? materiale?
   → ripeti in 3 bullet, attendi conferma
-  → codice parametrico (.scad default)
+  → u1 route (vedi tabella) e skill del caso
         │
         ▼
-  compiling-cad        stderr? ── inner loop (max 3) ──┐
+  CAD / mesh / foto    errori? ── correzione (max 3) ─┐
         │ ok                                           │
         ▼                                              │
   inspecting-geometry  forma sbagliata? ───────────────┤
@@ -27,21 +27,35 @@ Richiesta (anche vaga)
   u1 handoff  →  part.3mf (colori + estrusori reali) + card APRI_IN_*.md
         │
         ├─ Livello 0 (default): consegna part.3mf + guida (o `u1 open part.3mf`)
-        ├─ Livello 1 (opt-in):  `u1 slice` (stima tempo/g + check G-code) → `u1 printer upload` (print=false)
+        ├─ Livello 1 (opt-in):  `u1 slice` → `u1 check-gcode` → `u1 printer upload` (print=false)
         └─ Livello 2 (opt-in):  `u1 printer preflight` → conferma piatto libero (`AVVIA STAMPA` / `START PRINT`) → `u1 printer start`
 ```
 
-## Passo 0 — Controllo ambiente e profilo
+## Passo 0 — Controllo ambiente, profilo e gate pre-download
 
 ```bash
 python scripts/u1 doctor
 ```
 
 Se `profile.configured` è `false`, esegui `configuring-printer` prima di progettare.
+Dopo il colloquio, esegui `python scripts/u1 route CASO` (aggiungendo `--views 3|4`, `--engine fal-meshy` e `--need-slice` se l'utente chiede stime di tempo/grammi o Livello 1/2).
+- Se `ready` è `true` e non ci sono `missing_actions` bloccanti → procedi subito.
+- Se `missing_actions` non è vuoto → esegui eventuali `dry_run_command`, spiega chiaramente all'utente cosa manca e quanto pesa il download (`approx_download`), **attendi conferma esplicita**, installa solo lo stretto necessario e riparti. Non scaricare mai app, slicer o modelli AI di nascosto.
+
+## Instradamento dopo il colloquio
+
+| Caso | Skill | CLI | Pack |
+| --- | --- | --- | --- |
+| Funzione, quote o accoppiamenti | [compiling-cad](../compiling-cad/SKILL.md) | `u1 route cad` → `u1 compile` | core + OpenSCAD o `cad` |
+| Modifica STL, OBJ, 3MF | [editing-mesh](../editing-mesh/SKILL.md) | `u1 route mesh` → `u1 mesh` | core, `mesh-edit` per voxel |
+| Oggetto organico da 1 o 3–4 foto | [image-to-3d](../image-to-3d/SKILL.md) | `u1 route photo --views N` → `u1 photo` | `ai3d-local` o `ai3d-cloud` con consenso |
+| Scultura o arredo da un'idea | [creating-organic](../creating-organic/SKILL.md) | `u1 route organic` → `u1 concept` → approvazione immagine → `u1 photo --concept` | strumento immagini + pack foto |
+
+Controlla `ready` e `missing_actions`. Se manca qualcosa, esegui prima eventuali `dry_run_command` e chiedi consenso esplicito all'utente prima di lanciare il comando in `missing_actions` (dopo aver verificato i [requisiti](../../docs/REQUIREMENTS.md)). Il percorso foto include le anteprime e il controllo DfAM. Non ripetere una generazione a pagamento durante i tentativi di correzione. Per le misure di precisione mantieni il CAD anche se l'utente fornisce una foto di riferimento.
 
 ## Discovery del pezzo (non saltarla)
 
-Se manca anche solo una di queste info, chiedila **prima** del CAD:
+Completa queste informazioni prima di progettare.
 
 | Cosa | Se l’utente non sa |
 | --- | --- |
@@ -57,6 +71,10 @@ Se manca anche solo una di queste info, chiedila **prima** del CAD:
 - **Outer:** PNG + JSON `u1 dfam` (che usa automaticamente `bed_mm`, `safe_bed_mm`, `nozzle_mm` del profilo attivo). Se qualcosa non va, modifica il **sorgente**.
 - Stesso fallimento dopo 3 tentativi → `HUMAN_REVIEW: …` e stop.
 - **Vietato:** G-code a mano, STL come lista di vertici, `T1 = Toolhead 1`.
+
+## Priorità alla qualità
+
+Leggi `decorative_strategy` nel rapporto DfAM. Verifica prima silhouette, piani di luce, vuoti intenzionali, dettagli e appoggio. Mostra le viste e chiedi conferma dopo la verifica. Controlla cuciture, tetti, supporti e cambi di testina nello slicer. Per sculture non portanti confronta pareti e riempimenti leggeri mantenendo identica la qualità visibile. `u1 compare-slices` confronta tempo e grammi stimati solo fra varianti approvate. Nessuna modifica automatica ai preset.
 
 ## Comandi
 

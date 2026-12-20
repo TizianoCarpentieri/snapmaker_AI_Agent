@@ -4,8 +4,8 @@ Trascrizione **testo inglese** (Original Instruction, verificata dal produttore)
 
 - Foto e diagrammi di unboxing **omessi** (inutili in contesto LLM). Per i video: [wiki.snapmaker.com](https://wiki.snapmaker.com) → Snapmaker U1.
 - Le altre lingue del PDF (DE/FR/ES/IT/TR/ZH/JA/KO) non sono ripetute.
-- In conflitto con la wiki, vince la wiki e si aggiorna `agent.md`.
-- Vincoli di progetto (T0–T3, volumi, safety agente): `agent.md`, non questo file.
+- In conflitto con la wiki, vince la wiki e si aggiorna `docs/KNOWLEDGE.md` e `printers/snapmaker_u1.md`.
+- Vincoli di progetto (T0–T3, volumi, safety agente): `AGENTS.md` e `docs/KNOWLEDGE.md`, non questo file.
 
 Copyright © 2026 Snapmaker. All rights reserved.
 

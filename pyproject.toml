@@ -23,6 +23,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+mesh-edit = [
+  "scikit-image>=0.24",
+  "manifold3d>=3.0",
+]
 cad = [
   "build123d>=0.8; python_version < '3.13'",
 ]

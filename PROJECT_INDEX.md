@@ -1,15 +1,40 @@
 # Entry Map — snapmaker_AI_Agent
 
-Quick map of `snapmaker_AI_Agent` (v0.2.0), an open, harness-agnostic **Agent Toolkit** for 3D printing. Read [AGENTS.md](AGENTS.md) first, then open only the source needed for the current task.
+Quick map of `snapmaker_AI_Agent` (v0.2.0), an open, harness-agnostic **Agent Toolkit** for 3D printing. Read [AGENTS.md](AGENTS.md) first (the single root agent file), then open only the source needed for the current task.
+
+## Start here — Decision loop (ready vs. missing)
+
+Every session starts from the same deterministic check:
+
+1. **Check the PC:** run `python scripts/u1 doctor` (if `.venv` does not exist yet, ask the user before running `scripts/bootstrap.ps1 --skip-apps` on Windows or `scripts/bootstrap.sh --skip-apps` on macOS/Linux).
+2. **Route the request:** run `python scripts/u1 route CASE [--views 1|3|4] [--engine trellis2|fal-meshy] [--need-slice]` (add `--need-slice` whenever the user wants print time/gram estimates, slice comparisons, or Level 1/2 slicing).
+3. **Act on `ready` and `missing_actions`:**
+   - **`ready: true` and no blocking `missing_actions`** → **start working immediately** with the skill in the table below.
+   - **Anything missing (`missing_actions` non-empty)** → run any `dry_run_command` first to check hardware/blockers, **inform the user** in plain words (what is missing, approximate download size, prerequisites), and **wait for explicit OK** before installing OpenSCAD, Snapmaker Orca / OrcaSlicer, `cad`, `mesh-edit`, `ai3d-local`, `ai3d-cloud`, or syncing profiles (`u1 profiles sync`).
+4. **Never download unused tools:** e.g. a `photo` or `mesh` request does not need OpenSCAD; Level 0 `.3mf` handoff does not force a 200 MB slicer download.
+
+See [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) for full hardware tiers and the RTX 3090 field checklist.
+
+## Choose a workflow
+
+| Intent / CASE | Skill | Entry command | Dependencies (installed only on approval) |
+| --- | --- | --- | --- |
+| Mechanical, measured part / `cad` | [compiling-cad](skills/compiling-cad/SKILL.md) | `u1 compile` | core + OpenSCAD (`~30 MB`) or `cad` (`build123d`) |
+| Existing STL, OBJ, 3MF, GLB / `mesh` | [editing-mesh](skills/editing-mesh/SKILL.md) | `u1 mesh` | core; `mesh-edit` only for voxel remesh |
+| 1 or 3–4 views / `photo` | [image-to-3d](skills/image-to-3d/SKILL.md) | `u1 photo` | `ai3d-local` (`~11.1 GB`, add `--multiview` for 3–4 views) or opt-in `ai3d-cloud` |
+| Sculpture from words / `organic` | [creating-organic](skills/creating-organic/SKILL.md) | `u1 concept` → approved image → `u1 photo --concept` | agent image tool + photo pack |
+| Print estimates / slicing (`--need-slice`) | [slicing-orca](skills/slicing-orca/SKILL.md) | `u1 profiles sync` → `u1 slice` / `u1 compare-slices` | CLI slicer (`snapmaker-orca` / `orcaslicer`, `~200 MB`) + flattened JSON profiles |
+
+All routes converge on `preview → dfam → visual approval → handoff`. Levels 1–2 add `slice → check-gcode → printer`. [Compare approved slices](skills/slicing-orca/SKILL.md) for time and material only after checking detail and support. RTX 3090 Windows setup, multiview build (`6b9d57fb`), TRELLIS.2 single/multi-view (`512`/`1024`/`1536`), Pixal3D (`1024`/`1536`, `--fov`), Direct3D-V3 (`1024`, pure & `--coarse-mesh`), lossless hollow solidification (`u1 mesh solidify`), `post-replay` OBJ QEM decimation, and real Snapmaker Orca 2.4.2 CLI/GUI slicing + `u1 check-gcode` + `u1 compare-slices` are field-tested (see [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md) and [printers/snapmaker_u1.md](printers/snapmaker_u1.md)); `1536` multi-view, paid service, and physical print validation remain open.
 
 ## Core guidance & knowledge
 
 | File | When to read it |
 | --- | --- |
-| [AGENTS.md](AGENTS.md) | Every session: onboarding flow, user-friendly rules, 3 autonomy levels, safety boundaries |
-| [agent.md](agent.md) | Before generating CAD, slicing, or printer commands: dialogue rules, DfAM defaults, safety, levels 0/1/2 |
+| [AGENTS.md](AGENTS.md) | Every session (single root agent file): readiness & consent loop, onboarding, autonomy levels, safety boundaries |
+| [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md) | Before generating CAD, slicing, or printer commands: dialogue rules, DfAM defaults, sculpture quality notes, safety, levels 0/1/2 |
 | [README.md](README.md) | Public overview (EN + IT), supported printers/slicers, quick start, and field status |
-| [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | Environment requirements, tiers, and manual replication details |
+| [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | Environment requirements, tiers, on-demand packs, and RTX 3090 replication details |
 | [docs/SCEGLI_PYTHON.md](docs/SCEGLI_PYTHON.md) | Plain-language VS Code Python interpreter guide (Italian) |
 
 ## Hardware profiles & printer knowledge (`printers/`)
@@ -27,8 +52,8 @@ Quick map of `snapmaker_AI_Agent` (v0.2.0), an open, harness-agnostic **Agent To
 | Skill | Purpose |
 | --- | --- |
 | [skills/configuring-printer/SKILL.md](skills/configuring-printer/SKILL.md) | First-session discovery (`u1 discover`) and printer setup (Quick or Guided mode) |
-| [skills/u1-pipeline/SKILL.md](skills/u1-pipeline/SKILL.md) | End-to-end part workflow: interview → CAD → preview → DfAM → 3MF handoff |
-| [skills/checking-environment/SKILL.md](skills/checking-environment/SKILL.md) | Environment checks (`u1 doctor`) and 1-command bootstrap |
+| [skills/u1-pipeline/SKILL.md](skills/u1-pipeline/SKILL.md) | Interview → check readiness & route → preview → DfAM → 3MF handoff |
+| [skills/checking-environment/SKILL.md](skills/checking-environment/SKILL.md) | Environment checks (`u1 doctor`), missing-dependency gate, and 1-command bootstrap |
 | [skills/compiling-cad/SKILL.md](skills/compiling-cad/SKILL.md) | OpenSCAD / build123d compile loop with self-healing on stderr |
 | [skills/inspecting-geometry/SKILL.md](skills/inspecting-geometry/SKILL.md) | Multi-angle PNG visual inspection |
 | [skills/validating-dfam/SKILL.md](skills/validating-dfam/SKILL.md) | Deterministic wall, overhang, watertight, and bed-fit checks |
@@ -38,7 +63,8 @@ Quick map of `snapmaker_AI_Agent` (v0.2.0), an open, harness-agnostic **Agent To
 
 ## Code, scripts & verification
 
-- **Bootstrap (zero system Python required):** [scripts/bootstrap.ps1](scripts/bootstrap.ps1) (Windows), [scripts/bootstrap.sh](scripts/bootstrap.sh) (macOS/Linux), [scripts/bootstrap.py](scripts/bootstrap.py)
+- **Bootstrap (zero system Python required):** [scripts/bootstrap.ps1](scripts/bootstrap.ps1) (Windows), [scripts/bootstrap.sh](scripts/bootstrap.sh) (macOS/Linux), [scripts/bootstrap.py](scripts/bootstrap.py) (`--skip-apps`, `--skip-openscad`, `--install-slicer`)
 - **CLI launcher (auto-uses `.venv`):** [scripts/u1](scripts/u1) → [src/u1tools/cli.py](src/u1tools/cli.py)
 - **Backends:** [src/u1tools/backends/](src/u1tools/backends/base.py) (`none_backend`, `moonraker`, `moonraker_u1`)
-- **Tests:** `pytest` across [tests/](tests/test_cli_e2e.py) (33 deterministic tests covering bootstrap, discovery, DfAM, 3MF, flattening, G-code check, and safety gates)
+- [Router](src/u1tools/routing.py) · [pack installer](src/u1tools/packs.py) · [doctor](src/u1tools/doctor.py) · [mesh](src/u1tools/mesh.py) · [photo orchestration](src/u1tools/photo.py) · [TRELLIS.2](src/u1tools/trellis.py) · [fal worker](src/u1tools/ai3d_cloud.py) · [slice comparison](src/u1tools/compare_slices.py)
+- **Tests** in [tests/](tests/test_cli_e2e.py) include [offline routing](tests/test_routing.py), [geometry](tests/test_mesh.py), [quality](tests/test_art_quality.py), [mock cloud](tests/test_ai3d_cloud.py) and [slice comparisons](tests/test_compare_slices.py).

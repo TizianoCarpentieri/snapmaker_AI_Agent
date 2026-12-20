@@ -14,8 +14,8 @@ _NAN_RE = re.compile(r"\b[XYZEF]\s*[-+]?(?:nan|inf)\b", re.IGNORECASE)
 _TEMP_NOZZLE_RE = re.compile(r"^\s*M10[49]\b.*?\bS\s*([0-9]+(?:\.[0-9]+)?)", re.IGNORECASE)
 _TEMP_BED_RE = re.compile(r"^\s*M1[49]0\b.*?\bS\s*([0-9]+(?:\.[0-9]+)?)", re.IGNORECASE)
 _TOOL_CMD_RE = re.compile(r"^\s*T(\d+)\b")
-_MOVE_CMD_RE = re.compile(r"^\s*G0*[01]\b(.*)$")
-_AXIS_RE = re.compile(r"\b([XYZE])\s*([-+]?[0-9]+(?:\.[0-9]+)?)")
+_MOVE_CMD_RE = re.compile(r"^\s*G0*[0123]\b(.*)$")
+_AXIS_RE = re.compile(r"\b([XYZE])\s*([-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))")
 _DURATION_TOKEN_RE = re.compile(r"(\d+)\s*([dhms])", re.IGNORECASE)
 
 
@@ -214,10 +214,9 @@ def validate_gcode_text(
             if t_idx not in used_tools:
                 used_tools.append(t_idx)
 
-        # Coordinate modes
+        # Coordinate modes (G90/G91 affect XYZ only; M82/M83 control E mode in Klipper/Orca)
         if first_token == "G90":
             abs_xyz = True
-            abs_e = True
         elif first_token == "G91":
             abs_xyz = False
         elif first_token == "M82":
