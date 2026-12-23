@@ -10,7 +10,7 @@ from u1tools.iojson import emit
 from u1tools.paths import load_dotenv, repo_root
 from u1tools.profile import load_profile
 
-ENGINES = ("trellis2", "pixal3d", "direct3d", "fal-meshy")
+ENGINES = ("trellis2", "pixal3d", "pixal3d-mv", "direct3d", "fal-meshy")
 SKILLS = {"cad": "compiling-cad", "mesh": "editing-mesh", "photo": "image-to-3d",
           "organic": "creating-organic"}
 
@@ -130,8 +130,8 @@ def _collect_missing_actions(
             if views > 1:
                 actions.append(_action(
                     "pixal3d_single_view",
-                    "Pixal3D supports 1 front view only",
-                    "Use 1 front photo with --engine pixal3d, or switch to trellis2 / direct3d for multi-view workflows.",
+                    "Pixal3D C++ supports 1 front view only",
+                    "Use 1 front photo with --engine pixal3d, or switch to --engine pixal3d-mv / trellis2 for multi-view workflows.",
                     None,
                     "0 MB",
                     requires_confirmation=False,
@@ -144,6 +144,33 @@ def _collect_missing_actions(
                     "python scripts/u1 setup-pack ai3d-local --multiview",
                     "~8.24 GB Pixal3D weights (+ shared TRELLIS decoders)",
                     dry_run_command="python scripts/u1 setup-pack ai3d-local --multiview --dry-run",
+                ))
+        elif engine == "pixal3d-mv":
+            if views < 2:
+                actions.append(_action(
+                    "pixal3d_mv_needs_multiview",
+                    "Pixal3D MV requires 3 or 4 posed views",
+                    "Pass --views 3 or 4 with --engine pixal3d-mv, or use --engine pixal3d for a single front photo.",
+                    None,
+                    "0 MB",
+                    requires_confirmation=False,
+                ))
+            elif not tiers.get(tier, False):
+                actions.append(_action(
+                    "pixal3d_mv_runtime",
+                    "Native Pixal3D Multi-View PyTorch runtime + shape-only weights",
+                    "Requires isolated PyTorch CUDA venv + TencentARC/Pixal3D MV shape-only safetensors (MIT) + DINOv3 (Meta DINOv3 License).",
+                    None,
+                    "~18.8 GB shape-only MV weights + ~4-5 GB PyTorch CUDA runtime",
+                ))
+            if not tiers.get("camera_estimator_mapanything", False):
+                actions.append(_action(
+                    "mapanything_apache",
+                    "Optional camera pose estimator (facebook/map-anything-apache)",
+                    "Only needed for unposed photos without known/turnaround cameras (Apache-2.0, ~4.91 GB).",
+                    None,
+                    "~4.91 GB",
+                    blocking=False,
                 ))
         elif engine == "direct3d":
             if not tiers.get(tier, False):
@@ -246,6 +273,8 @@ def route(
             tier = "ai3d_cloud"
         elif engine == "pixal3d":
             tier = "ai3d_local_pixal3d"
+        elif engine == "pixal3d-mv":
+            tier = "ai3d_local_pixal3d_mv"
         elif engine == "direct3d":
             tier = "ai3d_local_direct3d"
         else:
@@ -253,7 +282,11 @@ def route(
         commands = ["concept", "approve 2D image", "photo"] if case == "organic" else ["photo"]
     setup = f"u1 setup-pack {pack}" + (" --multiview" if tier in {"ai3d_local_multiview", "ai3d_local_pixal3d", "ai3d_local_direct3d"} else "")
     core_ok = bool(tiers.get("core", True))
-    workflow_ready = bool(tiers.get(tier, False)) and not (engine == "pixal3d" and views > 1)
+    workflow_ready = (
+        bool(tiers.get(tier, False))
+        and not (engine == "pixal3d" and views > 1)
+        and not (engine == "pixal3d-mv" and views < 2)
+    )
     slicing_ready = bool(tiers.get("slicing", False))
     ready = bool(core_ok and workflow_ready and (slicing_ready if need_slice else True))
     missing_actions = _collect_missing_actions(case, status, tier, views, engine, need_slice)
