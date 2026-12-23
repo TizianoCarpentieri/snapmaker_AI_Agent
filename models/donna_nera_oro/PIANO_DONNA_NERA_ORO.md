@@ -185,6 +185,33 @@ Revisione visiva incrociata di [CONFRONTO_ORIG_LOCALE_VS_RODIN.png](CONFRONTO_OR
 
 ---
 
+## Diario di Collaudo — Prima Sessione del Piano di Miglioramento (2026-12-23, RTX 3090, `fc7b58a`)
+
+Eseguita l'intera **Prima sessione** di [docs/PIANO_MIGLIORIE_3D.md](../../docs/PIANO_MIGLIORIE_3D.md) sul nodo locale RTX 3090 24 GB (driver `610.88`, CUDA `13.5`, Python `3.12.10`, `build123d 0.14.0`, profilo attivo Snapmaker U1 `ugello 0,4 mm`, autonomia `Livello 0`). Scheda locale dettagliata salvata fuori Git in `models/donna_nera_oro/run_prova_20261223_1653/ESITO.md`.
+
+### 1. Verifiche di baseline confermate al millimetro
+- **Ambiente & routing:** `u1 doctor` e `u1 route` (`mesh`, `cad`, `photo --engine pixal3d --views 1`) pronti; `trellis-cli` (`6b9d57fb`, `dump_post`, `fov`, `dump_bg`) e tutti i pesi locali presenti.
+- **Due riferimenti 3MF verificati via `u1 dfam`:**
+  - `rodin_orig_mcp/part.3mf`: `98,455 × 71,194 × 150 mm`, appoggio `2.073,72 mm²`, `watertight: true`, `min_wall_mm = 0,590` a `[-42,797, 8,589, 77,453]` (`ok: false`, atteso sotto soglia `0,8 mm`).
+  - `rodin_mv/part.3mf`: `97,222 × 82,604 × 150 mm`, appoggio `2.173,16 mm²`, `watertight: true`, `min_wall_mm = 0,329` a `[37,345, -14,375, 76,912]` (`ok: false`, atteso sotto soglia `0,8 mm`).
+- **Prova CAD + riparazione (`examples/hollow_hemisphere.py`):** compilazione + `u1 mesh repair` riuscite (`80,000 × 79,984 × 40,000 mm`, `watertight: true`, `min_wall_mm = 1,599` a `[-37,859, -6,137, 1,586]`, appoggio `393,98 mm²`, cavità ad anello conservata nelle 7 viste, `dfam ok: true` con solo avviso sbalzi).
+
+### 2. Controllo GPU 1-vista (`Pixal3D 1536`, fronte originale `v1.jpg`, SHA-256 `3a6d63d98305…`)
+- **Run originale (`run_prova_20261223_1653/pixal_1536/`):** inferenza GPU completata in `221,9 s` (`--fov 49.13 --seed 42 --dump-bg --keep-parts --solidify --level-tilt --target-faces 1200000`), salvando `ai3d/raw_cutout.png` (ritaglio BiRefNet pulito), `ai3d/raw.glb` (`3,26M` tris, `2` shell positive, watertight) e `part.stl` (`1,16M` tris, `199,83 cm³`, watertight, `bed_contact_area_mm2 = 1.644,97 mm²`), ma **`u1 photo` è uscito con codice 1 in `split_bodies`**.
+- **Errori DfAM e perdite di fedeltà rispetto alle 4 foto in `input_orig/`:**
+  - Ispezione diretta su `part.stl`: `dfam ok: false`, **`thin_wall = 0,171 mm` a `[-23,778, -4,285, 0,956]`** (visibile come sottile fessura/corona perimetrale sul bordo del piedistallo in `part_bottom.png`) e `21.110,5 mm²` di sbalzi.
+  - **Fedeltà visiva sulle 7 viste:** sul fronte mancano **2 farfalle su 5** rispetto a `scultura_donna_nera_oro_v1.jpg` (sparite le due farfalle in basso a sinistra), bordo mandibola leggermente sporco, e **profili/retro/chignon allucinati** rispetto a `02_retro`, `01_lato` e `03_profilo` (limite atteso di un'inferenza single-view; le 4 foto originali restano il riferimento vincolante).
+
+### 3. Bug strutturali emersi, risolti e verificati end-to-end
+1. **Crash `split_bodies` + 51 shell spurie dopo `solidify_hollow` + QEM:**
+   - Diagnosi reale: `solidify_hollow` produceva `22` micro-cubetti voxel galleggianti (`0,61 mm`) da `binary_erosion` e `~20` micro-cavità interne a volume negativo tra guscio DC e nucleo; 3 di queste fallivano il test a singolo vertice `outer.contains(shell.vertices[:1])[0]` in `_bodies()`, diventando falsi corpi autonomi con `volume < 0` e mandando in errore `_solid()` in `split_bodies`.
+   - Fix applicati in `src/u1tools/mesh.py`: filtro componenti 3D del `core` in `solidify_hollow` (conserva tutti i nuclei sostanziali anche attraverso colli stretti, eliminando i micro-cubetti da 1–3 voxel), rimozione micro-cavità negative post-solidificazione/QEM (`_strip_internal_voids`), controllo di inclusione multi-punto `_shell_inside_outer` in `_bodies()` (preserva le cavità volute come `hollow_hemisphere.py`), protezione del piano `Z = 0` in `_separate_stl_pinches` (evita che un singolo vertice spostato azzeri `bed_contact_area_mm2`) e gestione sicura delle micro-bolle negative orfane in `split_bodies`.
+2. **Discrepanza `--dump-bg` e `--fov`:** in `src/u1tools/photo.py` normalizzato l'output di `trellis-cli` da `ai3d/raw_cutout*.png` a `ai3d/cutout*.png` (senza sovrascrivere file esistenti nei casi multi-cutout) e corretto `--fov` da `vertical` a `horizontal` (allineato a `trellis-cli --help`).
+3. **Verifica end-to-end solo post-processing CPU su `raw.glb` (`pixal_1536_postfix/`, `102,15 s`, zero GPU):** `photo.process()` completa senza errori producendo `part.stl` (`1.156.002` tris, `watertight: true`, `199,77 cm³`, `Z = [0,0, 150,0]`, `leveled_deg = 12,93°`, `41` micro-cavità rimosse, `0` shell negative, `3` shell positive senza overlap), `bodies/toolmap.json` (`body_01..03` su `T0` / Toolhead 1), 7 viste in `preview/` e `dfam.json` (`bed_contact_area_mm2 = 1.673,76 mm²`, `ok: false` per pareti sottili reali `0,194 / 0,064 / 0,030 mm`).
+4. **Punto aperto separato:** il profilo/corona sottile alla base di `solidify_hollow` (`erode_mm` / `base_disk`, evidenziato dal `thin_wall = 0,171 mm` a `Z = 0,956 mm` pre-fix) resta lasciato invariato per non introdurre variazioni non richieste nel Commit 1 e va affrontato come miglioramento separato dopo `P0`.
+
+---
+
 ## Dove dobbiamo arrivare (Obiettivo Finale & Criteri di Successo)
 
 **Traguardo:** produrre una **Scultura Donna Nera e Oro alta `150 mm`** stampata monocolore nero sulla **Snapmaker U1** e dorata a mano sulle farfalle che sia **visivamente uguale o superiore alle foto di riferimento** — sfruttando al massimo i 24 GB della **RTX 3090** (inclusa spinta **`--multiview` a 360°** e test **`1536`**).

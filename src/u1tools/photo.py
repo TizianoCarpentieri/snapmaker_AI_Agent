@@ -42,6 +42,23 @@ def _prepare(path: Path, dest: Path | None = None) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _normalize_cutouts(job: Path) -> list[str]:
+    """Normalize trellis-cli --dump-bg outputs (raw_cutout*.png) to ai3d/cutout*.png without data loss."""
+    cutouts: list[Path] = []
+    for src in sorted(job.glob("raw_cutout*.png")):
+        suffix = src.name.removeprefix("raw_cutout")
+        dest = job / f"cutout{suffix}"
+        if not dest.exists():
+            src.replace(dest)
+            cutouts.append(dest)
+        else:
+            cutouts.append(src)
+    for existing in sorted(job.glob("cutout*.png")):
+        if existing not in cutouts:
+            cutouts.append(existing)
+    return [str(p) for p in sorted(cutouts, key=lambda p: p.name)]
+
+
 def _generate(args, root: Path, job: Path, images: list[str]) -> None:
     env = root / ".venv-ai3d"
     cloud = args.engine == "fal-meshy"
@@ -98,6 +115,7 @@ def _generate(args, root: Path, job: Path, images: list[str]) -> None:
     if proc.returncode or not (job / "raw.glb").is_file():
         raise ValueError("Cloud worker failed. Check stderr and fal history before retrying." if cloud
                          else "Local engine failed. Check stderr, GPU driver, VRAM and weights.")
+    _normalize_cutouts(job)
 
 
 def process(raw: Path, out: Path, height: float, cut: float, keep: bool, profile,
@@ -197,6 +215,7 @@ def run(args: argparse.Namespace, root: Path) -> dict:
     (job / "job.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     _generate(args, root, job, names)
     raw = job / "raw.glb"
+    cutouts = _normalize_cutouts(job)
     qem_bin = trellis.post_replay_binary(trellis.binary(root / ".venv-ai3d"))
     result = process(
         raw, out, args.height_mm, args.cut_mm, args.keep_parts, profile,
@@ -205,7 +224,11 @@ def run(args: argparse.Namespace, root: Path) -> dict:
         target_faces=getattr(args, "target_faces", None),
         qem_bin=qem_bin,
     )
-    return {"raw": str(raw), "input": meta, **result}
+    payload = {"raw": str(raw), "input": meta, **result}
+    if cutouts:
+        payload["cutout"] = cutouts[0]
+        payload["cutouts"] = cutouts
+    return payload
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -218,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--engine", choices=ENGINES, default="trellis2")
     p.add_argument("--resolution", type=int, choices=(512, 1024, 1536), default=1024, help="local only")
     p.add_argument("--seed", type=int, default=42, help="local only")
-    p.add_argument("--fov", type=float, help="camera vertical FoV in degrees (e.g. 30 for telephoto pixal3d)")
+    p.add_argument("--fov", type=float, help="camera horizontal FoV in degrees (e.g. 30 for telephoto pixal3d)")
     p.add_argument("--dump-bg", action="store_true", help="save BiRefNet foreground cutout in ai3d/cutout.png")
     p.add_argument("--solidify", action="store_true", help="fill hollow narrow-band DC shell losslessly")
     p.add_argument("--level-tilt", action="store_true", help="level a slightly tilted base during --solidify")

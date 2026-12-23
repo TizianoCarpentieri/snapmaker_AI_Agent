@@ -41,7 +41,8 @@ All routes converge on `preview → dfam → visual approval → handoff`. Level
 
 | File | Scope |
 | --- | --- |
-| [docs/PIPELINE_RND.md](docs/PIPELINE_RND.md) | **Start here for pipeline R&D on `feature/artwork-pipeline`**: non-prescriptive research brief for frontier agents (docs-first & math-first across descriptions → 3D, images → 3D, and editing existing 3D files), verified field findings vs open hypotheses, and composite multi-stage architectures |
+| [docs/PIANO_MIGLIORIE_3D.md](docs/PIANO_MIGLIORIE_3D.md) | **Active test & development plan on `feature/artwork-pipeline`**: ready-to-run RTX 3090 first session, `P0 → P1 → P2` engineering roadmap (benchmark evaluator, camera calibration + native Pixal3D multiview, targeted refinement), 3-path guidelines, and `ESITO.md` acceptance rubric |
+| [docs/PIPELINE_RND.md](docs/PIPELINE_RND.md) | **Open R&D brief on `feature/artwork-pipeline`**: non-prescriptive research brief for frontier agents (docs-first & math-first across descriptions → 3D, images → 3D, and editing existing 3D files), verified field findings vs open hypotheses, and composite multi-stage architectures |
 | [models/donna_nera_oro/PIANO_DONNA_NERA_ORO.md](models/donna_nera_oro/PIANO_DONNA_NERA_ORO.md) | Full historical figurative sculpture benchmark on `feature/artwork-pipeline` (Sessions 1–3 preserved intact, RTX 3090 runs, honest verdicts, Neon analysis), linked to tracked reference boards ([CONFRONTO_ORIG_LOCALE_VS_RODIN.png](models/donna_nera_oro/CONFRONTO_ORIG_LOCALE_VS_RODIN.png), [CONFRONTO_LOCALE_VS_RODIN.png](models/donna_nera_oro/CONFRONTO_LOCALE_VS_RODIN.png)), 4 original photos (`input_orig/`), 8 clay views (`input_clean/`, `input_butterflies/`), and Rodin targets (`rodin_orig_mcp/`, `rodin_mv/`). Exclude `models/donna_nera_oro/` when merging to `main` if keeping the public repo case-free |
 
 ## Hardware profiles & printer knowledge (`printers/`)

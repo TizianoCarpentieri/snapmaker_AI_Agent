@@ -11,7 +11,9 @@ Il criterio è riconoscere **quel volto**, riprodurre **quella dentatura** e las
 | Scegliere il percorso per un lavoro | [Tre percorsi](#tre-percorsi) | Decisioni per descrizioni, immagini e file 3D |
 | Decidere se il pezzo è riuscito | [Collaudo](#collaudo) | Criteri di accettazione e scheda da compilare |
 
-**Stato.** Questo piano aggiunge documentazione. La prima sessione usa i comandi del branch alla revisione `76dfcd0`. La calibrazione automatica, Pixal3D multivista nativo, il confronto numerico per regione e la rifinitura selettiva sono sviluppi proposti. Il pull del piano non installa i relativi modelli.
+**Stato.** Questo piano aggiunge documentazione e traccia l'avanzamento sul branch `feature/artwork-pipeline`:
+- **Prima sessione completata (23 dicembre 2026, RTX 3090, partenza `fc7b58a`):** ambiente, `u1 doctor`/`route`, i due 3MF Rodin (`min_wall_mm = 0,590` e `0,329 mm`) e la calotta CAD (`1,599 mm`, appoggio `393,98 mm²`, cavità conservata) sono confermati. La prova GPU `Pixal3D 1536` sul solo fronte (`221,9 s`) ha esposto un crash in `split_bodies` (micro-cubetti voxel e micro-cavità negative post-`solidify`/QEM), la discrepanza `raw_cutout.png` vs `cutout.png` e perdite di fedeltà (2/5 farfalle perse, retro/chignon allucinati, `thin_wall = 0,171 mm` a `Z = 0,956 mm`). I bug strutturali di `mesh.py`/`photo.py` sono stati risolti, testati e verificati end-to-end sul solo post-processing CPU di `raw.glb` (`199,77 cm³`, `bed_contact_area_mm2 = 1.673,76 mm²`, `0` shell negative, `bodies/toolmap.json`, 7 viste e `dfam.json`); il raccordo/corona sottile alla base di `solidify_hollow` resta punto aperto separato. Diario completo in [PIANO_DONNA_NERA_ORO.md](../models/donna_nera_oro/PIANO_DONNA_NERA_ORO.md#diario-di-collaudo--prima-sessione-del-piano-di-miglioramento-2026-12-23-rtx-3090-fc7b58a).
+- **Prossimo passo:** sviluppo e collaudo di **`P0`** prima di intervenire sui generatori (`P1`/`P2`). Il pull del piano non installa nuovi modelli.
 
 ## Prima sessione
 
