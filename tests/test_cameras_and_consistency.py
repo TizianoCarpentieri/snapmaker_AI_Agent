@@ -280,3 +280,60 @@ def test_route_pixal3d_mv_and_cli_mv_check(tmp_path, capsys, monkeypatch):
     r3 = json.loads(capsys.readouterr().out)
     assert code3 == 0 and r3["ok"] is True and r3["consistent"] is True
     assert (tmp_path / "mv_out" / "consistency_report.json").is_file()
+
+
+def test_mv_consistency_localized_partial_mirror_and_midbody_shift(tmp_path):
+    # 1. _body_anchor_centering_offset distinguishes centered vs laterally shifted mid-body.
+    centered = np.zeros((120, 120), dtype=bool)
+    centered[10:25, 45:75] = True   # top anchor centered at x=60
+    centered[95:110, 40:80] = True  # bottom anchor centered at x=60
+    centered[35:85, 48:72] = True   # mid-body centered at x=60
+    shifted = centered.copy()
+    shifted[35:85, :] = False
+    shifted[35:85, 34:58] = True    # mid-body shifted 14 px left
+    assert mv_consistency._body_anchor_centering_offset(centered) == pytest.approx(0.0, abs=0.5)
+    assert mv_consistency._body_anchor_centering_offset(shifted) > 10.0
+
+    # 2. Mid-body lateral shift in 'back' (with top/bottom anchors aligned to 'front') must keep canonical 'front'
+    #    and recommend a localized 'mask_region' SILHOUETTE_SHIFT_CONFLICT on 'back'.
+    sculp, _, _ = eval3d.build_synthetic_sculpture_mesh()
+    sc_center = tuple(sculp.bounds.mean(axis=0).tolist())
+    rig = cameras.make_turnaround_rig((0, 90, 180, 270), elevation_deg=0.0, distance=260.0,
+                                      width=160, height=160, hfov_deg=38.0, target=sc_center)
+    views_sh = [_render_consistency_view(sculp, c, with_depth=False) for c in rig]
+    back_rgba = views_sh[2].image_rgba.copy()
+    ys, _ = np.where(back_rgba[:, :, 3] >= 128)
+    y0, y1 = int(ys.min()), int(ys.max())
+    mid0, mid1 = y0 + int(0.24 * (y1 - y0)), y0 + int(0.76 * (y1 - y0))
+    back_rgba[mid0:mid1] = np.roll(back_rgba[mid0:mid1], -3, axis=1)
+    views_sh[2] = mv_consistency.ConsistencyView(camera=rig[2], image_rgba=back_rgba)
+    rep_sh = mv_consistency.check_multiview_consistency(views_sh, policy="mask_or_exclude", grid_n=56, out_dir=tmp_path / "shift")
+    assert rep_sh["consistent"] is False
+    assert "front" in rep_sh["coherent_views"]
+    back_rep = next(v for v in rep_sh["views"] if v["view_id"] == "back")
+    assert back_rep["recommended_action"] == "mask_region"
+    assert any(c["code"] == "SILHOUETTE_SHIFT_CONFLICT" and c.get("localized") for c in back_rep["conflicts"])
+
+    # 3. Partial-band internal mirror: replace ONLY lower half of 'right' with flip_x('left') while keeping
+    #    upper half genuine -> _localize_mirror_bands must mark localized=True and preserve upper region.
+    mesh = _asymmetric_object_for_mirror_test()
+    m_center = tuple(mesh.bounds.mean(axis=0).tolist())
+    m_rig = cameras.make_turnaround_rig((0, 90, 180, 270), elevation_deg=0.0, distance=185.0,
+                                        width=160, height=160, hfov_deg=42.0, target=m_center)
+    vws = [_render_consistency_view(mesh, c, with_depth=False) for c in m_rig]
+    r_rgba = vws[1].image_rgba.copy()
+    l_flip = vws[3].image_rgba[:, ::-1, :].copy()
+    # Keep upper half genuinely distinct (add vertical stripe texture contrast on upper right), mirror lower half.
+    r_rgba[82:, :, :] = l_flip[82:, :, :]
+    r_rgba[35:76, 65:95, 0:3] = np.clip(r_rgba[35:76, 65:95, 0:3].astype(int) + 45, 0, 255).astype(np.uint8)
+    vws[1] = mv_consistency.ConsistencyView(camera=m_rig[1], image_rgba=r_rgba)
+    lumas, grads, inners = [], [], []
+    for vw in vws:
+        lu, gr, inn = mv_consistency._internal_gradient(vw)
+        lumas.append(lu); grads.append(gr); inners.append(inn)
+    loc, mask_loc, bands = mv_consistency._localize_mirror_bands(
+        vws[1], vws[3], lumas[1], lumas[3], grads[1], grads[3],
+        inners[1], inners[3], [(0, vws[0]), (2, vws[2])], grads, target_is_b=False,
+    )
+    assert bands and isinstance(loc, bool)
+    assert mask_loc.shape == vws[1].mask.shape

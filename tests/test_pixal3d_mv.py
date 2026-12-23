@@ -234,3 +234,62 @@ def test_estimate_cameras_forwards_mapanything_manifest_and_depths(tmp_path):
     assert res_hyb["ok"] is True
     t_hyb = json.loads(Path(res_hyb["transforms"]).read_text(encoding="utf-8"))
     assert all(fr["pose_source"] == "turnaround_fixed" and fr["focal_source"] == "mapanything" for fr in t_hyb["frames"])
+
+
+def test_turnaround_ortho_and_p2_direct3d_refine_wiring(tmp_path):
+    sculp, _, _ = eval3d.build_synthetic_sculpture_mesh()
+    center = tuple(sculp.bounds.mean(axis=0).tolist())
+    rig = cameras.make_turnaround_rig(
+        (0, 90, 180, 270), elevation_deg=0.0, distance=1100.0,
+        width=128, height=128, hfov_deg=8.0, target=center,
+    )
+    img_paths = [_render_rgba_png(sculp, c, tmp_path / "in" / f"{c.id}.png") for c in rig]
+
+    worker_calls: list[list[str]] = []
+    d3d_calls: list[dict] = []
+
+    def fake_worker(root, worker_args):
+        worker_calls.append(list(worker_args))
+        out_p = Path(worker_args[worker_args.index("--output") + 1])
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_bytes(b"glTF")
+        return {"ok": True, "command": worker_args[0], "output": str(out_p)}
+
+    def fake_d3d(**kwargs):
+        d3d_calls.append(dict(kwargs))
+        out_p = Path(kwargs["output"])
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_bytes(b"glTF")
+        return {"ok": True, "engine": "direct3d", "output": str(out_p)}
+
+    res = pixal3d_mv.prepare_and_reconstruct(
+        images=img_paths,
+        out_dir=tmp_path / "job_p2",
+        root=tmp_path,
+        turnaround_ortho=True,
+        consistency_policy="report_only",
+        resolution=1536,
+        refine="direct3d",
+        d3d_steps=15,
+        d3d_cfg=4.0,
+        d3d_max_tokens=56000,
+        worker_runner=fake_worker,
+        d3d_runner=fake_d3d,
+    )
+    assert res["ok"] is True
+    assert all(rec["hfov_deg_square"] == pytest.approx(8.0, abs=0.05) for rec in res["padding"])
+    assert len(worker_calls) == 2
+    # Stage 1 (Pixal3D MV) writes canonical Y-up mv_base.glb WITHOUT world-up so Direct3D coarse-mesh aligns 1:1.
+    assert worker_calls[0][0] == "reconstruct"
+    assert "--apply-world-up" not in worker_calls[0]
+    assert worker_calls[0][worker_calls[0].index("--output") + 1].endswith("mv_base.glb")
+    # Stage 2 (Direct3D-V3) refines mv_base.glb using front square view at 1536 with official defaults.
+    assert len(d3d_calls) == 1
+    assert d3d_calls[0]["resolution"] == 1536
+    assert d3d_calls[0]["d3d_steps"] == 15 and d3d_calls[0]["d3d_cfg"] == 4.0 and d3d_calls[0]["d3d_max_tokens"] == 56000
+    assert Path(d3d_calls[0]["coarse_mesh"]).name == "mv_base.glb"
+    # Stage 3 (fuse-p2) fuses front Direct3D with MV base rear and applies world-up + exports raw.glb.
+    assert worker_calls[1][0] == "fuse-p2"
+    assert "--apply-world-up" in worker_calls[1]
+    assert "--no-rear-blend" not in worker_calls[1]
+    assert "p2_refinement" in res

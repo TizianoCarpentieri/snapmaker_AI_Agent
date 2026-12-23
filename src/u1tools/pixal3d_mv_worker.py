@@ -1191,6 +1191,192 @@ def _cmd_reconstruct(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+def _cmd_fuse_p2(args: argparse.Namespace) -> dict[str, Any]:
+    """Visibility-safe directional fusion of a single-view front P2 refiner (Direct3D-V3) with a P1 MV base mesh.
+
+    1. Drops Direct3D Marching Cubes negative-volume internal pocket shells.
+    2. Aligns refined mesh isotropically to the P1 canonical Y-up base bounding box.
+    3. Keeps ALL front-visible surfaces 100% untouched (orthographic front z-buffer visibility gate)
+       and blends strictly front-occluded rear-facing surfaces (-n_z > 0.35) smoothly back onto the
+       multi-view P1 base via GPU cuBVH unsigned_distance.
+    4. Runs GPU CuMesh QEM decimation + strict manifold3d pinch-edge cleanup so float32 STL round-trips
+       remain strictly watertight.
+    """
+    import cumesh
+    import manifold3d as md
+    import numpy as np
+    from scipy.ndimage import maximum_filter
+    import torch
+    import trimesh
+
+    t0 = time.perf_counter()
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA GPU is required for fuse-p2.")
+    torch.cuda.set_device(0)
+    torch.cuda.init()
+
+    refined_path = Path(args.refined_glb).resolve()
+    base_path = Path(args.base_glb).resolve()
+    out_glb = Path(args.output).resolve()
+    out_glb.parent.mkdir(parents=True, exist_ok=True)
+
+    m_ref_raw = trimesh.load(refined_path, force="mesh")
+    m_base = trimesh.load(base_path, force="mesh")
+
+    # 1. Remove internal negative-volume pocket shells produced by sparse Marching Cubes.
+    shells0 = m_ref_raw.split(only_watertight=False, repair=False)
+    neg_shells_dropped = sum(1 for s in shells0 if float(s.volume) <= 0.0)
+    outer_shells = [s for s in shells0 if float(s.volume) > 0.0]
+    if outer_shells:
+        max_v = max(float(s.volume) for s in outer_shells)
+        m_ref = trimesh.util.concatenate([s for s in outer_shells if float(s.volume) >= max_v * 1e-4])
+    else:
+        m_ref = m_ref_raw
+
+    # 2. Align m_ref isotropically to m_base bounding box (both canonical glTF Y-up: +X right, +Y up, +Z front).
+    c_ref = 0.5 * (m_ref.bounds[0] + m_ref.bounds[1])
+    c_base = 0.5 * (m_base.bounds[0] + m_base.bounds[1])
+    s_ref = float(np.max(m_ref.bounds[1] - m_ref.bounds[0]))
+    s_base = float(np.max(m_base.bounds[1] - m_base.bounds[0]))
+    if s_ref <= 1e-9 or s_base <= 1e-9:
+        raise ValueError("Degenerate bounding box in fuse-p2 inputs.")
+    v_ref = (np.asarray(m_ref.vertices, dtype=np.float64) - c_ref) * (s_base / s_ref) + c_base
+    f_ref = np.asarray(m_ref.faces, dtype=np.int64)
+
+    rear_blended_frac = 0.0
+    if not args.no_rear_blend:
+        m_ref_al = trimesh.Trimesh(v_ref, f_ref, process=False)
+        vn = np.asarray(m_ref_al.vertex_normals, dtype=np.float32)
+
+        # Orthographic front z-buffer visibility gate (+Z is front): front-visible vertices stay strictly untouched.
+        bmin, bmax = v_ref.min(axis=0), v_ref.max(axis=0)
+        grid_r = 1024
+        gx = np.clip(((v_ref[:, 0] - bmin[0]) / max(bmax[0] - bmin[0], 1e-6) * (grid_r - 1)).astype(np.int32), 0, grid_r - 1)
+        gy = np.clip(((v_ref[:, 1] - bmin[1]) / max(bmax[1] - bmin[1], 1e-6) * (grid_r - 1)).astype(np.int32), 0, grid_r - 1)
+        zbuf = np.full((grid_r, grid_r), -1e9, dtype=np.float32)
+        np.maximum.at(zbuf, (gy, gx), v_ref[:, 2].astype(np.float32))
+        zbuf_front = maximum_filter(zbuf, size=3)
+        depth_behind_front = zbuf_front[gy, gx] - v_ref[:, 2].astype(np.float32)
+
+        base_v_gpu = torch.tensor(np.asarray(m_base.vertices, dtype=np.float32), device="cuda").contiguous()
+        base_f_gpu = torch.tensor(np.asarray(m_base.faces, dtype=np.int32), device="cuda").contiguous()
+        bvh_base = cumesh.cuBVH(base_v_gpu, base_f_gpu)
+        q_gpu = torch.tensor(v_ref.astype(np.float32), device="cuda").contiguous()
+        dists, face_ids, uvw = bvh_base.unsigned_distance(q_gpu, return_uvw=True)
+        tri_v = base_v_gpu[base_f_gpu[face_ids.long()]]
+        closest_base = (tri_v * uvw.unsqueeze(-1)).sum(dim=1).cpu().numpy().astype(np.float64)
+        dists_np = dists.cpu().numpy()
+        del base_v_gpu, base_f_gpu, bvh_base, q_gpu, dists, face_ids, uvw, tri_v
+
+        def _smoothstep(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
+            t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
+            return t * t * (3.0 - 2.0 * t)
+
+        near_gate = 1.0 - _smoothstep(0.012 * s_base, 0.028 * s_base, dists_np)
+        occ_gate = _smoothstep(0.010 * s_base, 0.030 * s_base, depth_behind_front)
+        w_rear = _smoothstep(0.35, 0.78, -vn[:, 2]) * near_gate * occ_gate
+        rear_blended_frac = float((w_rear > 0.5).mean())
+        v_fused = v_ref * (1.0 - w_rear[:, None]) + closest_base * w_rear[:, None]
+    else:
+        v_fused = v_ref
+
+    # 3. Direct GPU QEM simplification (preserves full 1536^3 face detail without 1024 voxel downsampling).
+    cm = cumesh.CuMesh()
+    cm.init(
+        torch.tensor(v_fused.astype(np.float32), device="cuda").contiguous(),
+        torch.tensor(f_ref.astype(np.int32), device="cuda").contiguous(),
+    )
+    cm.fill_holes(max_hole_perimeter=3e-2)
+    target = int(args.decimation_target)
+    if target > 0 and cm.num_faces > target:
+        cm.simplify(target, verbose=False)
+    cm.unify_face_orientations()
+    ov, of = cm.read()
+    verts = ov.detach().cpu().numpy().astype(np.float32)
+    tris = of.detach().cpu().numpy().astype(np.int32)
+    del cm, ov, of
+    torch.cuda.empty_cache()
+
+    # 4. Strict 2-manifold cleanup + float32 pinch-edge nudging.
+    solid = md.Manifold(md.Mesh(
+        vert_properties=np.ascontiguousarray(verts, dtype=np.float32),
+        tri_verts=np.ascontiguousarray(tris, dtype=np.uint32),
+    ))
+    manifold_ok = solid.status() == md.Error.NoError and not solid.is_empty()
+    if manifold_ok:
+        raw = solid.to_mesh()
+        v = np.array(raw.vert_properties[:, :3], dtype=np.float64)
+        f = np.array(raw.tri_verts, dtype=np.int64)
+        clean = trimesh.Trimesh(v, f, process=False)
+        if len(v) > 0:
+            max_ext = float(np.max(v.max(axis=0) - v.min(axis=0)))
+            if max_ext > 0:
+                quant = np.round(v / max_ext, 5)
+                _, inv, counts = np.unique(quant, axis=0, return_inverse=True, return_counts=True)
+                dup = counts[inv] > 1
+                if np.any(dup):
+                    v[dup] -= clean.vertex_normals[dup] * (max_ext * 1e-4)
+                    clean = trimesh.Trimesh(v, f, process=False)
+        shells = clean.split(only_watertight=False, repair=False)
+        pos = [s for s in shells if s.is_watertight and s.volume > 0]
+        if pos:
+            max_vol = max(float(s.volume) for s in pos)
+            kept = [s for s in pos if float(s.volume) >= max_vol * 1e-5 or len(s.faces) >= 200]
+            clean = trimesh.util.concatenate(kept or [max(pos, key=lambda s: float(s.volume))])
+        verts_out = np.asarray(clean.vertices, dtype=np.float64)
+        tris_out = np.asarray(clean.faces, dtype=np.int64)
+    else:
+        verts_out = verts.astype(np.float64)
+        tris_out = tris.astype(np.int64)
+
+    wup = None
+    if args.transforms and Path(args.transforms).is_file():
+        meta = json.loads(Path(args.transforms).read_text(encoding="utf-8-sig"))
+        cand = meta.get("world_up_transform")
+        if cand is not None:
+            arr = np.asarray(cand, dtype=np.float64)
+            if arr.shape == (4, 4) and np.isfinite(arr).all():
+                wup = arr
+
+    p_canon_zup = np.column_stack([verts_out[:, 0], -verts_out[:, 2], verts_out[:, 1]])
+    world_stl_written = None
+    if args.output_world_stl:
+        out_w = Path(args.output_world_stl).resolve()
+        out_w.parent.mkdir(parents=True, exist_ok=True)
+        if wup is not None:
+            p_hom = np.column_stack([p_canon_zup, np.ones(len(p_canon_zup), dtype=np.float64)])
+            p_world = (p_hom @ wup.T)[:, :3]
+        else:
+            p_world = p_canon_zup
+        trimesh.Trimesh(p_world, tris_out, process=False).export(out_w)
+        world_stl_written = str(out_w)
+
+    if args.apply_world_up and wup is not None:
+        p_hom = np.column_stack([p_canon_zup, np.ones(len(p_canon_zup), dtype=np.float64)])
+        p_world = (p_hom @ wup.T)[:, :3]
+        verts_glb = np.column_stack([p_world[:, 0], p_world[:, 2], -p_world[:, 1]])
+    else:
+        verts_glb = verts_out
+
+    final_mesh = trimesh.Trimesh(verts_glb, tris_out, process=False)
+    final_mesh.export(out_glb)
+    return {
+        "ok": True,
+        "command": "fuse-p2",
+        "output": str(out_glb),
+        "world_stl": world_stl_written,
+        "metrics": {
+            "total_s": round(time.perf_counter() - t0, 2),
+            "neg_shells_dropped": int(neg_shells_dropped),
+            "rear_blended_frac": round(rear_blended_frac, 4),
+            "exported_vertices": int(len(final_mesh.vertices)),
+            "exported_faces": int(len(final_mesh.faces)),
+            "watertight": bool(final_mesh.is_watertight),
+            "manifold_cleaned": bool(manifold_ok),
+        },
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     default_cache = Path(os.getenv("U1_AI3D_CACHE_DIR", r"D:\u1_ai3d_cache"))
     parser = argparse.ArgumentParser(prog="pixal3d_mv_worker", allow_abbrev=False)
@@ -1231,6 +1417,16 @@ def main(argv: list[str] | None = None) -> int:
     rec.add_argument("--shape-guidance-rescale", type=float, default=0.5)
     rec.add_argument("--shape-rescale-t", type=float, default=3.0)
 
+    fuse = sub.add_parser("fuse-p2", help="Visibility-safe directional fusion of P2 front refiner with P1 MV base")
+    fuse.add_argument("--refined-glb", type=Path, required=True)
+    fuse.add_argument("--base-glb", type=Path, required=True)
+    fuse.add_argument("--output", type=Path, required=True)
+    fuse.add_argument("--transforms", type=Path)
+    fuse.add_argument("--decimation-target", type=int, default=1_000_000)
+    fuse.add_argument("--no-rear-blend", action="store_true")
+    fuse.add_argument("--apply-world-up", action="store_true")
+    fuse.add_argument("--output-world-stl", type=Path)
+
     args = parser.parse_args(argv)
     real_stdout = sys.stdout
     try:
@@ -1241,6 +1437,8 @@ def main(argv: list[str] | None = None) -> int:
                 payload = _cmd_estimate_cameras(args)
             elif args.cmd == "reconstruct":
                 payload = _cmd_reconstruct(args)
+            elif args.cmd == "fuse-p2":
+                payload = _cmd_fuse_p2(args)
             else:
                 raise ValueError(f"Unknown command: {args.cmd}")
     except Exception as exc:

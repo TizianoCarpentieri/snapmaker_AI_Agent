@@ -276,6 +276,7 @@ def prepare_and_reconstruct(
     elevation_deg: float = 0.0,
     hfov_deg: float = 40.0,
     distance: float = 2.5,
+    turnaround_ortho: bool = False,
     consistency_policy: str = "report_only",
     resolution: int = 1024,
     seed: int = 42,
@@ -287,9 +288,21 @@ def prepare_and_reconstruct(
     write_world_stl: bool = True,
     target_fill: float = 0.88,
     skip_reconstruct: bool = False,
+    refine: str = "none",
+    refine_resolution: int | None = None,
+    d3d_steps: int = 15,
+    d3d_cfg: float = 4.0,
+    d3d_max_tokens: int = trellis.D3D_MAX_TOKENS_SAFE,
+    fuse_rear: bool = True,
     worker_runner=None,
+    d3d_runner=None,
 ) -> dict[str, Any]:
-    """Full P1 pipeline: validate -> matte -> cameras -> square pad -> MV consistency -> Pixal3D MV."""
+    """Full P1 (+ optional P2 Direct3D-V3) pipeline: validate -> matte -> cameras -> consistency -> MV -> refine."""
+    if refine not in {"none", "direct3d"}:
+        raise ValueError(f"Unsupported --refine backend: {refine} (use none or direct3d)")
+    if turnaround_ortho:
+        hfov_deg = 8.0
+        distance = 7.5
     runner = worker_runner or run_worker
     if not images:
         raise ValueError("At least one view image is required.")
@@ -563,11 +576,12 @@ def prepare_and_reconstruct(
 
     # 7. Run Pixal3D MV shape-only reconstruction inside isolated GPU venv.
     raw_glb = out_dir / "ai3d" / "raw.glb"
+    mv_base_glb = (out_dir / "ai3d" / "mv_base.glb") if refine == "direct3d" else raw_glb
     world_stl = out_dir / "mesh_world.stl" if write_world_stl else None
     rec_args = [
         "reconstruct",
         "--transforms", str(transforms_path),
-        "--output", str(raw_glb),
+        "--output", str(mv_base_glb),
         "--resolution", str(resolution),
         "--seed", str(seed),
         "--max-num-tokens", str(max_num_tokens),
@@ -576,16 +590,91 @@ def prepare_and_reconstruct(
     ]
     if not low_vram:
         rec_args.append("--no-low-vram")
-    if apply_world_up:
+    if apply_world_up and refine == "none":
         rec_args.append("--apply-world-up")
-    if world_stl is not None:
+    if world_stl is not None and refine == "none":
         rec_args += ["--output-world-stl", str(world_stl)]
 
     worker_report = runner(root, rec_args)
+    prep_summary["worker"] = worker_report
+
+    # 8. Optional P2 Direct3D-V3 coarse-mesh refinement + visibility-safe directional rear fusion.
+    if refine == "direct3d":
+        ref_res = int(refine_resolution or resolution)
+        d3d_glb = out_dir / "ai3d" / f"d3d_refined_{ref_res}.glb"
+        front_sq = sq_paths[active_indices[0]]
+        if d3d_runner is not None:
+            d3d_report = d3d_runner(
+                root=root,
+                image=front_sq,
+                coarse_mesh=mv_base_glb,
+                output=d3d_glb,
+                resolution=ref_res,
+                seed=seed,
+                d3d_steps=d3d_steps,
+                d3d_cfg=d3d_cfg,
+                d3d_max_tokens=d3d_max_tokens,
+            )
+        else:
+            env_dir = root / ".venv-ai3d"
+            cli_path = trellis.find_cli(env_dir)
+            if not cli_path:
+                raise FileNotFoundError("trellis-cli not found in .venv-ai3d for P2 Direct3D-V3 refinement.")
+            missing_d3d = trellis.missing_model_weights(env_dir, "direct3d")
+            if missing_d3d:
+                raise FileNotFoundError(f"Missing Direct3D-V3 weights in .venv-ai3d: {', '.join(missing_d3d)}")
+            d3d_args = trellis.cli_args(
+                cli_path,
+                [front_sq],
+                d3d_glb,
+                trellis.weights_dir(env_dir),
+                resolution=ref_res,
+                seed=seed,
+                model="direct3d",
+                coarse_mesh=str(mv_base_glb),
+                d3d_steps=int(d3d_steps),
+                d3d_cfg=float(d3d_cfg),
+                d3d_max_tokens=int(d3d_max_tokens),
+            )
+            proc = subprocess.run(d3d_args, capture_output=True, text=True, env=trellis.runtime_env(), check=False)
+            if proc.returncode != 0 or not d3d_glb.is_file():
+                raise RuntimeError(f"Direct3D-V3 P2 refinement failed (rc={proc.returncode}): {proc.stderr[-800:]}")
+            d3d_report = {
+                "ok": True,
+                "engine": "direct3d",
+                "output": str(d3d_glb),
+                "coarse_mesh": str(mv_base_glb),
+                "guide_image": str(front_sq),
+                "resolution": ref_res,
+                "d3d_steps": int(d3d_steps),
+                "d3d_cfg": float(d3d_cfg),
+                "d3d_max_tokens": int(d3d_max_tokens),
+            }
+
+        fuse_args = [
+            "fuse-p2",
+            "--refined-glb", str(d3d_glb),
+            "--base-glb", str(mv_base_glb),
+            "--output", str(raw_glb),
+            "--transforms", str(transforms_path),
+            "--decimation-target", str(decimation_target),
+        ]
+        if not fuse_rear or len(active_indices) < 2:
+            fuse_args.append("--no-rear-blend")
+        if apply_world_up:
+            fuse_args.append("--apply-world-up")
+        if world_stl is not None:
+            fuse_args += ["--output-world-stl", str(world_stl)]
+        fuse_report = runner(root, fuse_args)
+        prep_summary["p2_refinement"] = {
+            "mv_base_glb": str(mv_base_glb),
+            "direct3d": d3d_report,
+            "fusion": fuse_report,
+        }
+
     prep_summary["raw_glb"] = str(raw_glb)
     if world_stl is not None:
         prep_summary["world_stl"] = str(world_stl)
-    prep_summary["worker"] = worker_report
     (out_dir / "mv_reconstruct_report.json").write_text(json.dumps(prep_summary, indent=2), encoding="utf-8")
     return prep_summary
 
@@ -600,6 +689,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--elevation", type=float, default=0.0, help="Turnaround elevation in degrees")
     p.add_argument("--fov", type=float, default=40.0, help="Turnaround horizontal FoV in degrees")
     p.add_argument("--distance", type=float, default=2.5, help="Turnaround camera distance")
+    p.add_argument("--turnaround-ortho", action="store_true", help="Near-orthographic turnaround preset (hfov=8 deg, distance=7.5)")
     p.add_argument(
         "--consistency-policy",
         choices=("report_only", "mask_or_exclude", "propose_2d_fix"),
@@ -613,6 +703,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-low-vram", action="store_true")
     p.add_argument("--no-world-up", action="store_true", help="Keep raw GLB in canonical Pixal3D frame")
     p.add_argument("--skip-reconstruct", action="store_true", help="Prepare cameras, square views & consistency only")
+    p.add_argument("--refine", choices=("none", "direct3d"), default="none", help="Optional P2 local detail refinement stage")
+    p.add_argument("--refine-res", type=int, choices=(1024, 1536), default=None, help="Direct3D-V3 refinement resolution (default: --resolution)")
+    p.add_argument("--d3d-steps", type=int, default=15, help="Direct3D-V3 steps (upstream default: 15)")
+    p.add_argument("--d3d-cfg", type=float, default=4.0, help="Direct3D-V3 CFG scale (upstream default: 4.0)")
+    p.add_argument("--d3d-max-tokens", type=int, default=trellis.D3D_MAX_TOKENS_SAFE, help="Direct3D-V3 max tokens (< 65535 CUDA limit)")
+    p.add_argument("--no-fuse-rear", action="store_true", help="Skip visibility-safe rear-detail fusion from P1 MV base")
     args = p.parse_args(argv)
 
     try:
@@ -627,6 +723,7 @@ def main(argv: list[str] | None = None) -> int:
             elevation_deg=float(args.elevation),
             hfov_deg=float(args.fov),
             distance=float(args.distance),
+            turnaround_ortho=bool(args.turnaround_ortho),
             consistency_policy=args.consistency_policy,
             resolution=int(args.resolution),
             seed=int(args.seed),
@@ -636,6 +733,12 @@ def main(argv: list[str] | None = None) -> int:
             low_vram=not args.no_low_vram,
             apply_world_up=not args.no_world_up,
             skip_reconstruct=bool(args.skip_reconstruct),
+            refine=args.refine,
+            refine_resolution=args.refine_res,
+            d3d_steps=int(args.d3d_steps),
+            d3d_cfg=float(args.d3d_cfg),
+            d3d_max_tokens=int(args.d3d_max_tokens),
+            fuse_rear=not args.no_fuse_rear,
         )
     except Exception as exc:
         res = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}

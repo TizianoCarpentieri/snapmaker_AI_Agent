@@ -393,6 +393,127 @@ def _orthogonal_asymmetry_and_support(
     }
 
 
+def _body_anchor_centering_offset(mask: np.ndarray) -> float | None:
+    """Measure horizontal offset (px) of mid-height body relative to top/bottom anchor bands."""
+    ys, xs = np.where(mask)
+    if len(xs) < 64:
+        return None
+    y0, y1 = int(ys.min()), int(ys.max())
+    span = y1 - y0 + 1
+    if span < 30:
+        return None
+    top_band = mask[y0 : y0 + max(4, int(round(0.20 * span))), :]
+    bot_band = mask[y1 - max(4, int(round(0.18 * span))) : y1 + 1, :]
+    mid_band = mask[y0 + int(round(0.25 * span)) : y0 + int(round(0.75 * span)), :]
+    ax = np.concatenate([np.where(top_band)[1], np.where(bot_band)[1]])
+    mx = np.where(mid_band)[1]
+    if len(ax) < 16 or len(mx) < 16:
+        return None
+    return float(abs(float(mx.mean()) - float(ax.mean())))
+
+
+def _localize_mirror_bands(
+    vw_a: ConsistencyView,
+    vw_b: ConsistencyView,
+    luma_a: np.ndarray,
+    luma_b: np.ndarray,
+    grad_a: np.ndarray,
+    grad_b: np.ndarray,
+    inner_a: np.ndarray,
+    inner_b: np.ndarray,
+    orth_views: list[tuple[int, ConsistencyView]],
+    grads: list[np.ndarray],
+    target_is_b: bool,
+) -> tuple[bool, np.ndarray, list[dict[str, Any]]]:
+    """Localize internal mirroring by vertical bands so genuine regions (e.g. face/upper body) are preserved.
+
+    Returns (is_localized, target_conflict_mask, band_summaries). When mirroring spans most of the
+    subject (no large non-mirrored foreground region), returns is_localized=False so the full view
+    remains excluded.
+    """
+    tgt_mask = vw_b.mask if target_is_b else vw_a.mask
+    tgt_inner = inner_b if target_is_b else inner_a
+    h, w = tgt_mask.shape
+    ys, _ = np.where(tgt_mask)
+    if len(ys) < 64:
+        return False, tgt_inner.copy(), []
+    y_min, y_max = int(ys.min()), int(ys.max())
+    span = y_max - y_min + 1
+    if span < 36:
+        return False, tgt_inner.copy(), []
+
+    axis_ab = _cam_pos(vw_a.camera) - _cam_pos(vw_b.camera)
+    axis_ab /= max(float(np.linalg.norm(axis_ab)), 1e-12)
+    la_flip = luma_a[:, ::-1]
+    ga_flip = grad_a[:, ::-1]
+    ia_flip = inner_a[:, ::-1]
+
+    n_bands = 6
+    band_h = max(8, int(round(span / n_bands)))
+    mirrored_pixels = np.zeros((h, w), dtype=bool)
+    distinct_pixels = np.zeros((h, w), dtype=bool)
+    summaries: list[dict[str, Any]] = []
+
+    for b in range(n_bands):
+        by0 = y_min + int(round(b * span / n_bands))
+        by1 = min(y_max + 1, by0 + band_h + 2)
+        common = inner_b[by0:by1] & ia_flip[by0:by1]
+        n_pix = int(np.sum(common))
+        if n_pix < 20:
+            continue
+        lc = _zncc(luma_b[by0:by1][common], la_flip[by0:by1][common])
+        ec = _zncc(grad_b[by0:by1][common], ga_flip[by0:by1][common])
+        corr_b = max(lc, ec)
+
+    # Check orthogonal asymmetry in the same vertical band across coherent orthogonal views.
+        band_asym_vals: list[float] = []
+        for idx_o, vw_o in orth_views:
+            right_o = np.asarray(vw_o.camera.camera_to_world[:3, 0], dtype=np.float64)
+            if abs(float(np.dot(right_o, axis_ab))) <= 0.5:
+                continue
+            om = vw_o.mask[by0:by1]
+            _, oxs = np.where(om)
+            if len(oxs) < 16:
+                continue
+            cx_o = int(round(float(oxs.mean())))
+            half = min(cx_o, vw_o.camera.width - 1 - cx_o)
+            if half < 8:
+                continue
+            lm = om[:, cx_o - half : cx_o]
+            rm = om[:, cx_o : cx_o + half][:, ::-1]
+            union = int(np.sum(lm | rm))
+            sil_a = 1.0 - (float(np.sum(lm & rm)) / union if union else 1.0)
+            og = grads[idx_o][by0:by1]
+            lg = og[:, cx_o - half : cx_o]
+            rg = og[:, cx_o : cx_o + half][:, ::-1]
+            c_o = lm & rm
+            edg_a = 1.0 - max(0.0, _zncc(lg[c_o], rg[c_o])) if np.sum(c_o) > 16 else sil_a
+            band_asym_vals.append(max(sil_a, edg_a))
+        band_asym = 1.0 if not band_asym_vals else float(np.min(band_asym_vals))
+
+        is_mir = bool(corr_b >= 0.65 and band_asym >= 0.15)
+        is_dist = bool(corr_b < 0.58 or band_asym < 0.15)
+        if is_mir:
+            mirrored_pixels[by0:by1] |= tgt_mask[by0:by1]
+        elif is_dist:
+            distinct_pixels[by0:by1] |= tgt_mask[by0:by1]
+        summaries.append({
+            "band": b,
+            "y_range": [by0, by1],
+            "luma_corr": round(lc, 4),
+            "edge_corr": round(ec, 4),
+            "orth_asymmetry": round(band_asym, 4),
+            "mirrored": is_mir,
+        })
+
+    fg_area = max(int(np.sum(tgt_mask)), 1)
+    mir_frac = float(np.sum(mirrored_pixels) / fg_area)
+    dist_frac = float(np.sum(distinct_pixels) / fg_area)
+    if 0.08 <= mir_frac <= 0.78 and dist_frac >= 0.22:
+        return True, mirrored_pixels, summaries
+    return False, tgt_inner.copy(), summaries
+
+
 def _lift_depth_points(vw: ConsistencyView, stride: int = 4) -> np.ndarray:
     if vw.depth_map is None:
         return np.empty((0, 3), dtype=np.float64)
@@ -774,6 +895,18 @@ def check_multiview_consistency(
     if total_base_uncov > 0.008:
         # Rank views by how cleanly dropping k explains the multi-view silhouette discrepancy.
         best_k = int(np.argmin(loo_other_residuals))
+        # Protect canonical view 0 (front) ONLY on a genuine two-sided LOO tie with its opposite view (back)
+        # (never when view 0 has a one-sided missing detail with near-zero extra_frac).
+        if best_k == 0 and loo_extra_fracs[0] > 0.008:
+            fwd0 = _cam_forward(views[0].camera)
+            opp_candidates = [j for j in range(1, n_views) if float(np.dot(fwd0, _cam_forward(views[j].camera))) < -0.75]
+            for j_opp in opp_candidates:
+                if abs(loo_other_residuals[j_opp] - loo_other_residuals[0]) <= 0.004:
+                    off0 = _body_anchor_centering_offset(views[0].mask)
+                    offj = _body_anchor_centering_offset(views[j_opp].mask)
+                    if off0 is not None and offj is not None and off0 + 1.0 < offj:
+                        best_k = j_opp
+                        break
         best_drop_gain = total_base_uncov - loo_other_residuals[best_k]
         if best_drop_gain > 0.006:
             # Inspect the culprit view best_k: pose mismatch vs extra detail vs missing detail.
@@ -795,7 +928,7 @@ def check_multiview_consistency(
                 vh_pts[vh_mk], center, vw_k, extra_frac, loo_ious[best_k], silhouette_tol_px
             )
             pose_improved = (
-                abs(est_az) >= 5.0
+                abs(est_az) >= 10.0
                 and (
                     (extra_frac - best_extra) > 0.005
                     or (best_iou - loo_ious[best_k]) > 0.035
@@ -943,7 +1076,20 @@ def check_multiview_consistency(
                 )
             )
             if opp_pose_flag:
-                if abs(orth_info["support_a"] - orth_info["support_b"]) > 0.008:
+                supp_diff = abs(orth_info["support_a"] - orth_info["support_b"])
+                if supp_diff > 0.03:
+                    bad_idx = i if orth_info["support_a"] < orth_info["support_b"] else j
+                elif i == 0:
+                    # Canonical primary front view (index 0): orthogonal side views cannot observe X-axis shifts
+                    # between front and back, so check mid-body centering vs top/bottom anchors and protect view 0
+                    # on near-ties unless view 0 is clearly the uncentered outlier.
+                    off_a = _body_anchor_centering_offset(vw_a.mask)
+                    off_b = _body_anchor_centering_offset(vw_b.mask)
+                    if off_a is not None and off_b is not None and off_a > off_b + 1.5:
+                        bad_idx = i
+                    else:
+                        bad_idx = j
+                elif supp_diff > 0.008:
                     bad_idx = i if orth_info["support_a"] < orth_info["support_b"] else j
                 else:
                     # Break near-tie using azimuth-shift IoU improvement against the remaining views' hull.
@@ -954,31 +1100,69 @@ def check_multiview_consistency(
                         vh_pts[loo_vh_masks[j]], center, vw_b, loo_extra_fracs[j], loo_ious[j], silhouette_tol_px,
                     )
                     bad_idx = i if (iou_i - loo_ious[i]) >= (iou_j - loo_ious[j]) else j
-                if not any(c["code"] == "POSE_MISMATCH" for c in per_view_conflicts[bad_idx]):
+                if not any(c["code"] in {"POSE_MISMATCH", "SILHOUETTE_SHIFT_CONFLICT"} for c in per_view_conflicts[bad_idx]):
                     vw_bad = views[bad_idx]
+                    opp_ref_mask = vw_b.mask[:, ::-1] if bad_idx == i else vw_a.mask[:, ::-1]
                     est_az, _, best_iou = _pose_azimuth_diagnostic(
                         vh_pts[loo_vh_masks[bad_idx]], center, vw_bad,
                         loo_extra_fracs[bad_idx], loo_ious[bad_idx], silhouette_tol_px,
                     )
-                    diff_m = vw_bad.mask ^ (vw_b.mask[:, ::-1] if bad_idx == i else vw_a.mask[:, ::-1])
+                    diff_m = vw_bad.mask ^ opp_ref_mask
+                    # Check whether a canonical front/back pair has aligned top & bottom anchors while only
+                    # the mid-body shifted laterally (common in hand-drawn/AI turnaround back panels).
+                    ys_b, _ = np.where(vw_bad.mask | opp_ref_mask)
+                    localized_shift = False
+                    if i == 0 and len(ys_b) >= 64 and abs(est_az) < 10.0:
+                        y0_s, y1_s = int(ys_b.min()), int(ys_b.max())
+                        sp_s = y1_s - y0_s + 1
+                        if sp_s >= 36:
+                            top_u = int(np.sum((vw_bad.mask | opp_ref_mask)[y0_s : y0_s + int(0.18 * sp_s)]))
+                            top_i = int(np.sum((vw_bad.mask & opp_ref_mask)[y0_s : y0_s + int(0.18 * sp_s)]))
+                            bot_u = int(np.sum((vw_bad.mask | opp_ref_mask)[y1_s - int(0.14 * sp_s) : y1_s + 1]))
+                            bot_i = int(np.sum((vw_bad.mask & opp_ref_mask)[y1_s - int(0.14 * sp_s) : y1_s + 1]))
+                            top_iou = top_i / top_u if top_u > 0 else 0.0
+                            bot_iou = bot_i / bot_u if bot_u > 0 else 0.0
+                            if top_iou >= 0.80 and bot_iou >= 0.85:
+                                localized_shift = True
+                                mid_band = np.zeros_like(diff_m)
+                                mid_band[y0_s + int(0.20 * sp_s) : y1_s - int(0.14 * sp_s), :] = True
+                                diff_m = binary_dilation(diff_m & mid_band, iterations=3) & (vw_bad.mask | opp_ref_mask)
+
                     conflict_masks[bad_idx] |= diff_m
-                    per_view_conflicts[bad_idx].append({
-                        "code": "POSE_MISMATCH",
-                        "severity": "conflict",
-                        "view_id": vw_bad.camera.id,
-                        "opposite_view_id": vw_b.camera.id if bad_idx == i else vw_a.camera.id,
-                        "opposite_silhouette_iou": opp_sil["iou"],
-                        "opposite_contour_max_px": opp_sil["max_px"],
-                        "estimated_azimuth_error_deg": est_az,
-                        "improved_iou_at_est_az": round(best_iou, 4),
-                        "orthogonal_support_diff": round(abs(orth_info["support_a"] - orth_info["support_b"]), 4),
-                        "bbox_xyxy": _bbox_of_mask(diff_m),
-                        "detail": (
-                            f"Opposite silhouettes '{vw_a.camera.id}' vs flip_x('{vw_b.camera.id}') disagree "
-                            f"(IoU={opp_sil['iou']:.3f}, max={opp_sil['max_px']:.1f}px) and orthogonal epipolar support "
-                            f"pinpoints '{vw_bad.camera.id}' ({orth_info['support_a']:.2f} vs {orth_info['support_b']:.2f})."
-                        ),
-                    })
+                    if localized_shift:
+                        per_view_conflicts[bad_idx].append({
+                            "code": "SILHOUETTE_SHIFT_CONFLICT",
+                            "severity": "conflict",
+                            "localized": True,
+                            "view_id": vw_bad.camera.id,
+                            "opposite_view_id": vw_b.camera.id if bad_idx == i else vw_a.camera.id,
+                            "opposite_silhouette_iou": opp_sil["iou"],
+                            "opposite_contour_max_px": opp_sil["max_px"],
+                            "bbox_xyxy": _bbox_of_mask(diff_m),
+                            "detail": (
+                                f"Mid-body silhouette in '{vw_bad.camera.id}' shifts relative to aligned anchors of "
+                                f"'{vw_b.camera.id if bad_idx == i else vw_a.camera.id}' (IoU={opp_sil['iou']:.3f}); "
+                                f"localized regional confidence mask recommended."
+                            ),
+                        })
+                    else:
+                        per_view_conflicts[bad_idx].append({
+                            "code": "POSE_MISMATCH",
+                            "severity": "conflict",
+                            "view_id": vw_bad.camera.id,
+                            "opposite_view_id": vw_b.camera.id if bad_idx == i else vw_a.camera.id,
+                            "opposite_silhouette_iou": opp_sil["iou"],
+                            "opposite_contour_max_px": opp_sil["max_px"],
+                            "estimated_azimuth_error_deg": est_az,
+                            "improved_iou_at_est_az": round(best_iou, 4),
+                            "orthogonal_support_diff": round(supp_diff, 4),
+                            "bbox_xyxy": _bbox_of_mask(diff_m),
+                            "detail": (
+                                f"Opposite silhouettes '{vw_a.camera.id}' vs flip_x('{vw_b.camera.id}') disagree "
+                                f"(IoU={opp_sil['iou']:.3f}, max={opp_sil['max_px']:.1f}px) and orthogonal epipolar support "
+                                f"pinpoints '{vw_bad.camera.id}' ({orth_info['support_a']:.2f} vs {orth_info['support_b']:.2f})."
+                            ),
+                        })
 
             # Mirroring triggers when internal contours AND/OR high-pass depth relief stay equal after flip_x
             # on a subject that orthogonal views confirm is asymmetric across the A/B plane.
@@ -1010,11 +1194,15 @@ def check_multiview_consistency(
 
                 targets = [culprit_idx] if culprit_idx is not None else [i, j]
                 for idx_c in targets:
-                    cm = inners[idx_c]
+                    loc_mir, cm, band_summaries = _localize_mirror_bands(
+                        vw_a, vw_b, lumas[i], lumas[j], grads[i], grads[j],
+                        inners[i], inners[j], orth, grads, target_is_b=(idx_c == j),
+                    )
                     conflict_masks[idx_c] |= cm
                     per_view_conflicts[idx_c].append({
                         "code": "INTERNAL_MIRROR_CONFLICT",
                         "severity": "conflict",
+                        "localized": loc_mir,
                         "view_id": views[idx_c].camera.id,
                         "opposite_view_id": vw_b.camera.id if idx_c == i else vw_a.camera.id,
                         "edge_mirror_corr": round(edge_mirror_corr, 4),
@@ -1023,11 +1211,13 @@ def check_multiview_consistency(
                         "orthogonal_asymmetry": orth_info["asymmetry_score"],
                         "culprit_attribution": views[culprit_idx].camera.id if culprit_idx is not None else "ambiguous",
                         "culprit_reason": culprit_reason or "orthogonal views could not break tie",
+                        "mirrored_bands": band_summaries,
                         "bbox_xyxy": _bbox_of_mask(cm),
                         "detail": (
                             f"Opposite views '{vw_a.camera.id}' vs flip_x('{vw_b.camera.id}') preserve internal contours/depth "
                             f"instead of inverting across asymmetric side (edge_corr={edge_mirror_corr:.2f}, "
-                            f"depth_corr={depth_mirror_corr}); culprit={views[culprit_idx].camera.id if culprit_idx is not None else 'ambiguous'}."
+                            f"depth_corr={depth_mirror_corr}, localized={loc_mir}); "
+                            f"culprit={views[culprit_idx].camera.id if culprit_idx is not None else 'ambiguous'}."
                         ),
                     })
 
@@ -1089,14 +1279,24 @@ def check_multiview_consistency(
                         min(orig_vw.camera.width - 1, int(round(x1 / sx))),
                         min(orig_vw.camera.height - 1, int(round(y1 / sy))),
                     ]
-        codes = {c["code"] for c in confs if c["severity"] == "conflict"}
+        hard_confs = [c for c in confs if c["severity"] == "conflict"]
+        codes = {c["code"] for c in hard_confs}
+        mirror_confs = [c for c in hard_confs if c["code"] == "INTERNAL_MIRROR_CONFLICT"]
+        mirror_is_global = any(not c.get("localized") for c in mirror_confs)
+        has_localized_region = any(bool(c.get("localized")) for c in hard_confs)
         area = max(int(np.sum(vw.mask)), 1)
         conflict_frac = float(np.sum(conflict_masks[k]) / area)
         score = max(0.0, min(1.0, loo_ious[k] * (1.0 - min(0.95, conflict_frac))))
-        if "INTERNAL_MIRROR_CONFLICT" in codes or "POSE_MISMATCH" in codes:
+        if mirror_is_global or "POSE_MISMATCH" in codes:
             score = min(score, 0.25)
 
-        if "POSE_MISMATCH" in codes or "INTERNAL_MIRROR_CONFLICT" in codes or conflict_frac > 0.25:
+        if "POSE_MISMATCH" in codes or mirror_is_global:
+            action = "exclude_view"
+            excluded_indices.add(k)
+        elif has_localized_region and conflict_frac <= 0.70:
+            action = "mask_region"
+            masked_indices.add(k)
+        elif conflict_frac > 0.25:
             action = "exclude_view"
             excluded_indices.add(k)
         elif confs and conflict_frac > 0.005:
