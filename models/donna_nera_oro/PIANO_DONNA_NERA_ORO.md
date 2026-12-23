@@ -6,7 +6,9 @@ Piano passo-passo verificato sulle documentazioni ufficiali (**Microsoft TRELLIS
 > Dopo `git pull`, chiedi al tuo agente:
 > *"Leggi `AGENTS.md`, `PROJECT_INDEX.md` e `models/donna_nera_oro/PIANO_DONNA_NERA_ORO.md`. Verifica il PC (`u1 doctor` e `u1 route photo --views 3 --need-slice`), dimmi cosa manca prima di installare qualsiasi cosa e guidami fino al `.3mf` definitivo ad altissima qualità."*
 
-> **Nota Git temporanea:** tutti gli 8 input clay (entrambi i set 360°) e questo piano sono tracciati temporaneamente sul branch `feature/artwork-pipeline` per trovarli subito con `git pull` sulla RTX 3090. Le cartelle `run_*`, i `.glb`, `.stl`, `.3mf` e `.gcode` generati restano esclusi da `.gitignore`. Prima di un eventuale merge su `main`, rimuovere `models/donna_nera_oro/` dal tracking se si vuole mantenere la repo pubblica priva di casi personali.
+> **Hub di ricerca aperto (per Astra / agenti frontier):** per il quadro trasversale su tutti e 3 i flussi (descrizioni → 3D, immagini → 3D, modifiche a file esistenti) e le ipotesi aperte da verificare su documentazione ufficiale, parti da [`docs/PIPELINE_RND.md`](../../docs/PIPELINE_RND.md). Questo documento conserva invece **integralmente** lo storico dei test e degli errori del benchmark `donna_nera_oro` per non ripetere vicoli ciechi.
+
+> **Nota Git temporanea:** su questo branch (`feature/artwork-pipeline`) sono tracciati i 4 input originali (`input_orig/*.jpg`), gli 8 input clay (`input_clean/`, `input_butterflies/`), le 2 tavole comparative (`CONFRONTO_ORIG_LOCALE_VS_RODIN.png`, `CONFRONTO_LOCALE_VS_RODIN.png`), i 2 target Rodin (`rodin_orig_mcp/`, `rodin_mv/`) e questo piano, così da averli subito con `git pull` su qualsiasi PC di ricerca. Le cartelle `run_*`, `input_orig/cutouts/`, i `.glb`, `.stl`, `.3mf` e `.gcode` generati restano esclusi da `.gitignore`. Prima di un eventuale merge su `main`, escludere `models/donna_nera_oro/` dal merge pubblico per mantenere `main` privo di casi personali.
 
 ---
 
@@ -109,7 +111,7 @@ Tavola comparativa visiva Sessione 2 salvata in [CONFRONTO_LOCALE_VS_RODIN.png](
 
 ## Diario di Collaudo — Sessione 3 (2026-12-19, Foto Originali Nero e Oro vs `rodin_orig_mcp` `10/10`)
 
-### 1. Asset originali recuperati e audit preliminare (`input_orig/`, gitignored)
+### 1. Asset originali recuperati e audit preliminare (`input_orig/`, ora tracciati su `feature/artwork-pipeline`)
 Recuperate selettivamente le 4 foto reali (`1200×1600`, RGB, senza EXIF) da `TizianoCarpentieri/ProgettoVendita3D-Media` (`scultura_donna_nera_oro/`).
 - **Attenzione — mappatura reale degli angoli vs nomi file (verificata visivamente):**
   - `scultura_donna_nera_oro_v1.jpg` → **FRONTE (`0°`, `EL ≈ +12°`)** (smartphone ravvicinato leggermente dall'alto sul tavolo).
@@ -161,6 +163,25 @@ Regola operativa della Sessione 4: **nessun compromesso per risparmiare minuti**
 6. **Affinamento Approccio E (Ricostruzione multi-vista reale 16–24 viste + Normal-Guided Inverse Rendering / Sculpting controllato):**
    - Generazione controllata di **16–24 viste orbitali coerenti** (incluso anello dall'alto per la calotta!) vincolate alle 4 foto reali → ricostruzione geometrica reale via **2DGS / NeuS2 / GeoNeuS** (zero allucinazioni geometriche!).
    - Raffinazione finale **Normal-Guided Differentiable Sculpting** (con camera PnP esatta + Normal Maps HD da `StableNormal`, solo su mesh base già pulita e senza micro-polveri staccate) + rifinitura chirurgica in **Blender headless (`bpy`)** (saldatura farfalle al busto con spessore stampabile, chiusura base tornita perfetta) con verifica *overlay diff* pixel-per-pixel sulle 4 foto originali.
+
+### 5. Analisi Critica Post-Sessione 3 sulle Tavole Comparative (Confronto Neon — 2026-12-23)
+
+Revisione visiva incrociata di [CONFRONTO_ORIG_LOCALE_VS_RODIN.png](CONFRONTO_ORIG_LOCALE_VS_RODIN.png) e [CONFRONTO_LOCALE_VS_RODIN.png](CONFRONTO_LOCALE_VS_RODIN.png), sintetizzata nel brief aperto [`docs/PIPELINE_RND.md`](../../docs/PIPELINE_RND.md):
+
+1. **Tre motivi strutturali per cui `Rodin Orig MCP (10/10)` vince oggi sui test locali one-shot:**
+   - **Separazione delle frequenze:** pelle di viso/collo/petto perfettamente liscia e contemporaneamente palpebre, labbra, ciocche di capelli e modanature tornite tagliate a lama; nei test locali si ha il compromesso opposto (`TRELLIS.2 MV4` morbido ovunque vs `MV4 → Direct3D-V3` che incide farfalle/capelli ma increspa la pelle e irrigidisce i lineamenti).
+   - **Prior anatomico da studio sui busti hero:** vantaggio di scala dei modelli proprietari rispetto ai checkpoint 4–5B quantizzati su 24 GB.
+   - **Tolleranza agli angoli non ortogonali (`DESTRA ~72–75°`):** Rodin accetta angoli arbitrari, mentre i multivista open-source si aspettano passi rigidi a `90°` esatti e impastano profilo/naso/labbra appena una vista devia di `~15°`.
+2. **Tre margini locali non ancora spremuti *(ipotesi da verificare su documentazione ufficiale prima di lanciare)*:**
+   - **`Pixal3D` in Multi-View reale** (finora provato solo a 1 foto, dove sul fronte ha la pelle più vicina a Rodin): verificare checkpoint multiview nativo su repo ufficiale (es. ipotesi `pixal3d_multiview_int8_convrot`) con **4 viste rigide a `90°` esatti** (non `~75°`).
+   - **`Direct3D-V3` / `1.1` fino a `1536` con `start_from=1024`, `cfg` moderato e normal map:** finora testato solo a `1024` con `cfg=5.0` (che "frigge" la pelle); verificare sui repo ufficiali il salto da `1024 → 1536` senza ri-voxelizzare da `512`, `cfg` differenziato (`3.5–4.0` su `1024`, `3.0–3.5` su `1536`) e condizionamento su normal map pulite.
+   - **Catena combinata + rifinitura selettiva** (es. `Pixal3D MV 90° → Direct3D-V3 1536 cfg 3.0–4.0` + smooth selettivo sulla sola pelle).
+3. **Quattro potenziamenti architetturali compositi per superare il limite del one-shot:**
+   - **Agente VLM come "Regista"** (non scultore col pennello su 1–4M tris): diagnostica dai render e lancia moduli matematici/AI mirati.
+   - **Loop chiuso `3D → 2D → 3D` sulle Normal Map** (8–16 viste orbitali 100% coerenti dalla mesh → raffinamento 2D vincolato dalla depth → ri-ottimizzazione GPU InvRender sulle normali o Direct3D-V3).
+   - **Separazione delle frequenze con maschere semantiche** (`M_smooth + w(v) * (M_detail - Smooth(M_detail))` con peso `0.1–0.2` su pelle e `1.0` su capelli/farfalle, oppure Laplaciano/Taubin pesato per vertice in InvRender).
+   - **Crop & Graft sul volto + Scomposizione ibrida procedurale:** griglia `1024–1536³` dedicata al solo volto (ICP + soft blend), basamento tornito generato esattamente in Blender (`Screw`) / CAD, e farfalle generate come asset sottili dedicati.
+   - **Domanda aperta anche sulla strategia ibrida:** confrontare con dati reali fin dove arriva il locale composito rispetto all'uso opt-in di cloud frontier (~0,20–0,50 USD) solo sul passaggio hero organico.
 
 ---
 

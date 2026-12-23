@@ -37,11 +37,12 @@ All routes converge on `preview → dfam → visual approval → handoff`. Level
 | [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | Environment requirements, tiers, on-demand packs, and RTX 3090 replication details |
 | [docs/SCEGLI_PYTHON.md](docs/SCEGLI_PYTHON.md) | Plain-language VS Code Python interpreter guide (Italian) |
 
-## Active quality benchmark / case study (branch-only)
+## Active R&D & quality benchmark (branch-only)
 
 | File | Scope |
 | --- | --- |
-| [models/donna_nera_oro/PIANO_DONNA_NERA_ORO.md](models/donna_nera_oro/PIANO_DONNA_NERA_ORO.md) | Dedicated figurative sculpture benchmark on `feature/artwork-pipeline`: target quality standard, RTX 3090 test runs, user evaluation log, and next-step strategy (remove from tracking before merging to `main` if keeping the public repo case-free) |
+| [docs/PIPELINE_RND.md](docs/PIPELINE_RND.md) | **Start here for pipeline R&D on `feature/artwork-pipeline`**: non-prescriptive research brief for frontier agents (docs-first & math-first across descriptions → 3D, images → 3D, and editing existing 3D files), verified field findings vs open hypotheses, and composite multi-stage architectures |
+| [models/donna_nera_oro/PIANO_DONNA_NERA_ORO.md](models/donna_nera_oro/PIANO_DONNA_NERA_ORO.md) | Full historical figurative sculpture benchmark on `feature/artwork-pipeline` (Sessions 1–3 preserved intact, RTX 3090 runs, honest verdicts, Neon analysis), linked to tracked reference boards ([CONFRONTO_ORIG_LOCALE_VS_RODIN.png](models/donna_nera_oro/CONFRONTO_ORIG_LOCALE_VS_RODIN.png), [CONFRONTO_LOCALE_VS_RODIN.png](models/donna_nera_oro/CONFRONTO_LOCALE_VS_RODIN.png)), 4 original photos (`input_orig/`), 8 clay views (`input_clean/`, `input_butterflies/`), and Rodin targets (`rodin_orig_mcp/`, `rodin_mv/`). Exclude `models/donna_nera_oro/` when merging to `main` if keeping the public repo case-free |
 
 ## Hardware profiles & printer knowledge (`printers/`)
 
