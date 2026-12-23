@@ -135,10 +135,19 @@ def _project_occupied_to_mask(
 
 
 def _internal_gradient(vw: ConsistencyView, erode_px: int = 4) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Compute interior luminance, Sobel gradient magnitude, and eroded interior mask."""
+    """Compute interior luminance, Sobel gradient magnitude, and eroded interior mask.
+
+    Pads transparent background pixels with nearest foreground luma before filtering so
+    internal gradients are invariant to arbitrary RGB values stored under alpha=0.
+    """
     rgb = vw.rgb.astype(np.float32) / 255.0
     luma = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
-    smooth = gaussian_filter(luma, sigma=0.8)
+    if np.any(vw.mask) and not np.all(vw.mask):
+        _, nearest_idx = distance_transform_edt(~vw.mask, return_indices=True)
+        luma_pad = luma[nearest_idx[0], nearest_idx[1]]
+    else:
+        luma_pad = luma
+    smooth = gaussian_filter(luma_pad, sigma=0.8)
     gx = sobel(smooth, axis=1)
     gy = sobel(smooth, axis=0)
     grad = np.hypot(gx, gy)
@@ -615,6 +624,47 @@ def _export_2d_fix_guides(
     }
 
 
+def _downscale_view(vw: ConsistencyView, max_dim: int) -> tuple[ConsistencyView, float, float]:
+    """Scale a ConsistencyView down so max(W, H) <= max_dim while preserving exact pinhole geometry."""
+    w, h = vw.camera.width, vw.camera.height
+    cur_max = max(w, h)
+    if cur_max <= max_dim:
+        return vw, 1.0, 1.0
+    scale = float(max_dim) / float(cur_max)
+    nw = max(16, int(round(w * scale)))
+    nh = max(16, int(round(h * scale)))
+    sx = nw / float(w)
+    sy = nh / float(h)
+
+    pil_rgba = Image.fromarray(vw.image_rgba, mode="RGBA").resize((nw, nh), Image.Resampling.BILINEAR)
+    rgba_s = np.asarray(pil_rgba, dtype=np.uint8)
+    depth_s = None
+    if vw.depth_map is not None:
+        d_pil = Image.fromarray(vw.depth_map.astype(np.float32), mode="F").resize((nw, nh), Image.Resampling.BILINEAR)
+        depth_s = np.asarray(d_pil, dtype=np.float32)
+
+    d = vw.camera.to_dict()
+    intr = dict(d["intrinsics"])
+    intr["fx"] = float(intr["fx"]) * sx
+    intr["fy"] = float(intr["fy"]) * sy
+    intr["cx"] = float(intr["cx"]) * sx
+    intr["cy"] = float(intr["cy"]) * sy
+    d["width"] = nw
+    d["height"] = nh
+    d["intrinsics"] = intr
+    cam_s = PinholeCamera.from_dict(d)
+    return ConsistencyView(camera=cam_s, image_rgba=rgba_s, depth_map=depth_s), sx, sy
+
+
+def _resize_bool_mask(mask: np.ndarray, target_h: int, target_w: int) -> np.ndarray:
+    if mask.shape == (target_h, target_w):
+        return mask
+    pil = Image.fromarray(np.where(mask, 255, 0).astype(np.uint8), mode="L").resize(
+        (target_w, target_h), Image.Resampling.NEAREST
+    )
+    return np.asarray(pil, dtype=np.uint8) >= 128
+
+
 def check_multiview_consistency(
     views: list[ConsistencyView],
     *,
@@ -625,6 +675,7 @@ def check_multiview_consistency(
     silhouette_tol_px: float | None = None,
     mirror_edge_corr_thresh: float = 0.62,
     depth_tol_mm: float = 2.0,
+    max_analysis_dim: int = 200,
 ) -> dict[str, Any]:
     """Run 4-level Multi-View Consistency Check across posed RGBA views (+ optional metric depth maps)."""
     if policy not in {"report_only", "mask_or_exclude", "propose_2d_fix"}:
@@ -632,6 +683,12 @@ def check_multiview_consistency(
     n_views = len(views)
     if n_views < 2:
         raise ValueError("Multi-view consistency check requires at least 2 views.")
+
+    orig_views = list(views)
+    scaled_triples = [_downscale_view(v, max_analysis_dim) for v in orig_views]
+    views = [t[0] for t in scaled_triples]
+    scales_xy = [(t[1], t[2]) for t in scaled_triples]
+
     if silhouette_tol_px is None:
         min_dim = min(min(v.camera.width, v.camera.height) for v in views)
         silhouette_tol_px = max(1.6, (min_dim / max(grid_n, 1)) * 0.85)
@@ -879,12 +936,24 @@ def check_multiview_consistency(
             opp_sil = _cm_2d(vw_a.mask, vw_b.mask[:, ::-1])
             opp_pose_flag = (
                 opp_sil.get("max_px") is not None
-                and opp_sil["iou"] < 0.945
-                and opp_sil["max_norm_subject"] > 0.04
-                and abs(orth_info["support_a"] - orth_info["support_b"]) > 0.04
+                and opp_sil["iou"] < 0.955
+                and (
+                    opp_sil["max_norm_subject"] > 0.04
+                    or (opp_sil["p95_norm_subject"] > 0.015 and opp_sil["max_norm_subject"] > 0.020)
+                )
             )
             if opp_pose_flag:
-                bad_idx = i if orth_info["support_a"] < orth_info["support_b"] else j
+                if abs(orth_info["support_a"] - orth_info["support_b"]) > 0.008:
+                    bad_idx = i if orth_info["support_a"] < orth_info["support_b"] else j
+                else:
+                    # Break near-tie using azimuth-shift IoU improvement against the remaining views' hull.
+                    _, _, iou_i = _pose_azimuth_diagnostic(
+                        vh_pts[loo_vh_masks[i]], center, vw_a, loo_extra_fracs[i], loo_ious[i], silhouette_tol_px,
+                    )
+                    _, _, iou_j = _pose_azimuth_diagnostic(
+                        vh_pts[loo_vh_masks[j]], center, vw_b, loo_extra_fracs[j], loo_ious[j], silhouette_tol_px,
+                    )
+                    bad_idx = i if (iou_i - loo_ious[i]) >= (iou_j - loo_ious[j]) else j
                 if not any(c["code"] == "POSE_MISMATCH" for c in per_view_conflicts[bad_idx]):
                     vw_bad = views[bad_idx]
                     est_az, _, best_iou = _pose_azimuth_diagnostic(
@@ -1007,7 +1076,19 @@ def check_multiview_consistency(
     masked_indices: set[int] = set()
 
     for k, vw in enumerate(views):
+        orig_vw = orig_views[k]
+        sx, sy = scales_xy[k]
         confs = per_view_conflicts[k]
+        if sx != 1.0 or sy != 1.0:
+            for c in confs:
+                if c.get("bbox_xyxy"):
+                    x0, y0, x1, y1 = c["bbox_xyxy"]
+                    c["bbox_xyxy"] = [
+                        int(round(x0 / sx)),
+                        int(round(y0 / sy)),
+                        min(orig_vw.camera.width - 1, int(round(x1 / sx))),
+                        min(orig_vw.camera.height - 1, int(round(y1 / sy))),
+                    ]
         codes = {c["code"] for c in confs if c["severity"] == "conflict"}
         area = max(int(np.sum(vw.mask)), 1)
         conflict_frac = float(np.sum(conflict_masks[k]) / area)
@@ -1024,30 +1105,35 @@ def check_multiview_consistency(
         else:
             action = "keep"
 
+        cmask_orig = _resize_bool_mask(conflict_masks[k], orig_vw.camera.height, orig_vw.camera.width)
+        omask_orig = _resize_bool_mask(occluded_masks[k], orig_vw.camera.height, orig_vw.camera.width)
+
         cmap_path = None
         conf_mask_path = None
         if out_dir is not None:
-            cp = out_dir / "conflict_maps" / f"{vw.camera.id}_conflict.png"
-            _save_conflict_heatmap(vw, conflict_masks[k], occluded_masks[k], cp, confs)
+            cp = out_dir / "conflict_maps" / f"{orig_vw.camera.id}_conflict.png"
+            _save_conflict_heatmap(orig_vw, cmask_orig, omask_orig, cp, confs)
             cmap_path = str(cp)
 
             if policy in {"mask_or_exclude", "propose_2d_fix"}:
                 cm_dir = out_dir / "confidence_masks"
                 cm_dir.mkdir(parents=True, exist_ok=True)
                 if action == "exclude_view":
-                    conf_arr = np.zeros((vw.camera.height, vw.camera.width), dtype=np.uint8)
+                    conf_arr = np.zeros((orig_vw.camera.height, orig_vw.camera.width), dtype=np.uint8)
                 elif action == "mask_region":
                     # Smooth feathered confidence mask (0 in conflict zone, 255 in coherent pixels).
-                    soft = 1.0 - gaussian_filter(binary_dilation(conflict_masks[k], iterations=3).astype(np.float32), sigma=2.0)
+                    dil_iter = max(3, int(round(3.0 / max(min(sx, sy), 0.1))))
+                    sig = max(2.0, 2.0 / max(min(sx, sy), 0.1))
+                    soft = 1.0 - gaussian_filter(binary_dilation(cmask_orig, iterations=dil_iter).astype(np.float32), sigma=sig)
                     conf_arr = np.clip(np.rint(soft * 255.0), 0, 255).astype(np.uint8)
                 else:
-                    conf_arr = np.full((vw.camera.height, vw.camera.width), 255, dtype=np.uint8)
-                cmp = cm_dir / f"{vw.camera.id}_conf.png"
+                    conf_arr = np.full((orig_vw.camera.height, orig_vw.camera.width), 255, dtype=np.uint8)
+                cmp = cm_dir / f"{orig_vw.camera.id}_conf.png"
                 Image.fromarray(conf_arr).save(cmp)
                 conf_mask_path = str(cmp)
 
         view_reports.append({
-            "view_id": vw.camera.id,
+            "view_id": orig_vw.camera.id,
             "loo_silhouette_iou": round(loo_ious[k], 4),
             "conflict_area_fraction": round(conflict_frac, 4),
             "consistency_score": round(score, 4),
@@ -1072,12 +1158,13 @@ def check_multiview_consistency(
                     coh_occ = coh_votes >= max(1, len(coherent_idx) - 1)
                 hull_mesh = _extract_visual_hull_mesh(coh_occ, lo, step, grid_n)
             if hull_mesh is not None:
-                coherent_vws = [views[i] for i in coherent_idx]
+                coherent_vws = [orig_views[i] for i in coherent_idx]
                 for idx_t in sorted(excluded_indices | masked_indices):
-                    vid = views[idx_t].camera.id
-                    srcs = [views[i] for i in coherent_idx if i != idx_t] or coherent_vws
+                    vid = orig_views[idx_t].camera.id
+                    srcs = [orig_views[i] for i in coherent_idx if i != idx_t] or coherent_vws
+                    cm_orig = _resize_bool_mask(conflict_masks[idx_t], orig_views[idx_t].camera.height, orig_views[idx_t].camera.width)
                     fix_guides[vid] = _export_2d_fix_guides(
-                        views[idx_t], srcs, hull_mesh, conflict_masks[idx_t],
+                        orig_views[idx_t], srcs, hull_mesh, cm_orig,
                         full_replace=(idx_t in excluded_indices),
                         out_dir=out_dir / "fix_guides" / vid,
                     )

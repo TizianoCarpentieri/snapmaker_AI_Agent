@@ -90,20 +90,20 @@ def _probe_p1_mv_runtime(root: Path) -> dict[str, Any]:
     py = python_in(venv_dir)
     pixal_pkgs = False
     map_pkgs = False
+    missing_pixal_mods: list[str] = []
     if py.is_file():
         code, out, _ = _run([
             str(py), "-c",
             "import importlib.util as u, json; "
-            "print(json.dumps({"
-            "'torch': bool(u.find_spec('torch')), "
-            "'pixal3d': bool(u.find_spec('pixal3d')), "
-            "'mapanything': bool(u.find_spec('mapanything'))"
-            "}))",
+            "mods = ('torch','triton','flex_gemm','cumesh','o_voxel','natten','pixal3d','mapanything'); "
+            "print(json.dumps({m: bool(u.find_spec(m)) for m in mods}))",
         ], timeout=12)
         if code == 0 and out:
             try:
                 mods = json.loads(out.splitlines()[-1])
-                pixal_pkgs = bool(mods.get("torch") and mods.get("pixal3d"))
+                req_pix = ("torch", "triton", "flex_gemm", "cumesh", "o_voxel", "natten", "pixal3d")
+                missing_pixal_mods = [m for m in req_pix if not mods.get(m)]
+                pixal_pkgs = len(missing_pixal_mods) == 0
                 map_pkgs = bool(mods.get("torch") and mods.get("mapanything"))
             except Exception:
                 pass
@@ -124,6 +124,17 @@ def _probe_p1_mv_runtime(root: Path) -> dict[str, Any]:
                 found_files.add(f.name)
     missing_mv = [name for name in required_mv if name not in found_files]
 
+    dinov3_dir = cache_root / "weights" / "dinov3_vitl16"
+    dinov3_ok = (
+        (dinov3_dir / "config.json").is_file()
+        and any(f.stat().st_size > 500_000_000 for f in dinov3_dir.glob("*.safetensors"))
+    ) or any(
+        f.stat().st_size > 500_000_000
+        for base in ([hf_home / "hub" / "models--camenduru--dinov3-vitl16-pretrain-lvd1689m"]
+                     if (hf_home / "hub" / "models--camenduru--dinov3-vitl16-pretrain-lvd1689m").is_dir() else [])
+        for f in base.rglob("*.safetensors")
+    )
+
     map_weights_dir = cache_root / "weights" / "map_anything_apache"
     map_weights_ok = any(
         (p / "model.safetensors").is_file() and (p / "model.safetensors").stat().st_size > 1_000_000_000
@@ -141,8 +152,10 @@ def _probe_p1_mv_runtime(root: Path) -> dict[str, Any]:
         "python": str(py) if py.is_file() else None,
         "pixal3d_mv": {
             "packages": pixal_pkgs,
+            "missing_modules": missing_pixal_mods,
             "weights_dir": str(pixal_weights_dir),
             "missing_weights": missing_mv,
+            "dinov3_present": dinov3_ok,
         },
         "mapanything": {
             "packages": map_pkgs,
@@ -391,7 +404,11 @@ def collect(root: Path | None = None) -> dict[str, Any]:
     mv_info = ai.get("pixal3d_mv") or {}
     map_info = ai.get("mapanything") or {}
     pixal3d_mv_ready = bool(
-        mesh_ready and local["max_vram_mib"] and mv_info.get("packages") and not mv_info.get("missing_weights")
+        mesh_ready
+        and local["max_vram_mib"]
+        and mv_info.get("packages")
+        and not mv_info.get("missing_weights")
+        and mv_info.get("dinov3_present")
     )
     mapanything_ready = bool(
         core_ok and local["max_vram_mib"] and map_info.get("packages") and map_info.get("weights_present")
