@@ -2,7 +2,13 @@
 
 Questo documento è l'hub di ricerca aperto per **agenti avanzati** (es. Astra / modelli frontier) che lavorano su questo branch per progettare, sperimentare e validare **pipeline 3D stampabili di livello grandioso (`10/10`, mai solo "decenti")** prima di promuovere le soluzioni vincenti su `main`.
 
-> **Come usare questo documento:** leggi qui il mandato, i fatti già verificati e le frontiere aperte senza farti ingabbiare dai vecchi tentativi. I dettagli completi e le tavole comparative dei test già svolti vivono nel caso studio [models/donna_nera_oro/PIANO_DONNA_NERA_ORO.md](../models/donna_nera_oro/PIANO_DONNA_NERA_ORO.md).
+> **Come usare questo documento:** leggi qui il mandato, i fatti già verificati e le frontiere aperte senza farti ingabbiare dai vecchi tentativi. I risultati sperimentali verificati su RTX 3090 (con tavole grafiche complete) vivono in [ESITO_P1_P2_RTX3090.md](ESITO_P1_P2_RTX3090.md), [ESITO_BENCHMARK_VLM_3D.md](ESITO_BENCHMARK_VLM_3D.md), [ESITO_TUNING_LOCALE_RTX3090.md](ESITO_TUNING_LOCALE_RTX3090.md) e nel caso studio [models/donna_nera_oro/PIANO_DONNA_NERA_ORO.md](../models/donna_nera_oro/PIANO_DONNA_NERA_ORO.md).
+
+> **Aggiornamento verificato (24 dicembre 2026, con giudizio visivo diretto dell'utente):** le ipotesi di Sezione 5 sono state testate sul campo su `donna_nera_oro` e `test_swing`:
+> - **Progressi verificati (ma ancora parziali, ~`+0,5` voti complessivi rispetto ai test precedenti — ancora lontani da uno standard decente rispetto a Rodin):** il de-striping FFT sulla pelle + `cfg=2,8–3,0` (`18–22` step) su `Direct3D-V3 1536 --coarse-mesh` pulisce il solo **fronte** di `donna_nera_oro` (`D3`); su `test_swing`, `S2` (con maschere mani VLM v4) migliora inclinazione corde/dondolio e profilo mentre `S3` fa meglio mani/polsi ma perde il dondolio; `VLM-Blueprint` eccelle su basette CAD, corde elicoidali e `.3mf` 4-colori; `Pixal3D 1536` ROI (`S4b`) aumenta la pienezza facciale 3D ma sdoppia le corde.
+> - **Limiti ancora aperti sul locale:** su `donna_nera_oro` (`D3`) **entrambi i lati destro e sinistro restano completamente sbagliati rispetto all'originale** (oltre a retro/chignon ruvido); su `test_swing` le rocce sotto l'altalena restano scadenti sia in `S2` sia in `S3` e il volto rimane lontano da Rodin.
+> - **Scartate definitivamente:** warping facciale `RBF` sparso su mesh scultoree (`Strada 2`), ispessimento cieco multi-pass lungo la normale su micro-solchi concavi e `Direct3D-V3` senza `--coarse-mesh` su ritagli ROI troncati (`S4a`, collassa in lastra 2D piatta).
+> - **Frontiere aperte:** integrazione opt-in Rodin Gen-2.5 MCP + rifinitura VLM/CAD/Blender (oggi unica strada già vicina a `10/10`), eventuale valutazione locale normal-bridged (`Hi3DGen` MIT) / `Crop & Graft` pulito, e stampa fisica su Snapmaker U1.
 
 ---
 

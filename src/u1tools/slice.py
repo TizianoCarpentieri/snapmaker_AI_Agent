@@ -164,6 +164,19 @@ def slice_model(
     except subprocess.TimeoutExpired:
         return {"ok": False, "tool": "u1-slice", "error": "slice timeout (600s)", "cmd": cmd}
 
+    # Snapmaker Orca 2.4.2 CLI on Windows can crash (0xC0000005 / 3221225477) when --export-3mf
+    # receives a path alongside --outputdir; retry cleanly without --export-3mf so it emits plate_1.gcode.
+    if p.returncode != 0 and "--export-3mf" in cmd:
+        idx_e = cmd.index("--export-3mf")
+        cmd_retry = cmd[:idx_e] + cmd[idx_e + 2 :]
+        try:
+            p_retry = subprocess.run(cmd_retry, capture_output=True, text=True, timeout=600)
+            if p_retry.returncode == 0:
+                p = p_retry
+                cmd = cmd_retry
+        except subprocess.TimeoutExpired:
+            pass
+
     if p.returncode != 0:
         return {
             "ok": False,

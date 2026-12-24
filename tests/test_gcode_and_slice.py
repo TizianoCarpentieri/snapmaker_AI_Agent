@@ -186,3 +186,48 @@ PRINT_END
     res_bad = validate_gcode_text(bad_high_z, profile=PrinterProfile())
     assert res_bad["ok"] is False
     assert "coords_out_of_bed" in {i["code"] for i in res_bad["issues"]}
+
+
+def test_slice_retries_without_export_3mf_on_snapmaker_orca_crash(tmp_path, monkeypatch):
+    """If Snapmaker Orca 2.4.2 CLI crashes with --export-3mf, slice_model retries cleanly and reads plate_1.gcode."""
+    model = tmp_path / "part.3mf"
+    model.write_bytes(b"placeholder")
+    m = tmp_path / "m.json"
+    p = tmp_path / "p.json"
+    f1 = tmp_path / "f1.json"
+    for fp in (m, p, f1):
+        fp.write_text(json.dumps({"name": fp.stem}), encoding="utf-8")
+    fake_bin = tmp_path / "snapmaker-orca.exe"
+    fake_bin.write_text("stub", encoding="utf-8")
+
+    calls: list[list[str]] = []
+
+    class FakeProc:
+        def __init__(self, rc: int, out: str = "", err: str = ""):
+            self.returncode = rc
+            self.stdout = out
+            self.stderr = err
+
+    def fake_run(cmd, **_kw):
+        calls.append(list(cmd))
+        if "--export-3mf" in cmd:
+            return FakeProc(3221225477, err="[sentry] crash")
+        out_dir = Path(cmd[cmd.index("--outputdir") + 1])
+        (out_dir / "plate_1.gcode").write_text(VALID_U1_GCODE, encoding="utf-8")
+        return FakeProc(0, out="ok")
+
+    monkeypatch.setattr("u1tools.slice.subprocess.run", fake_run)
+    res = slice_model(
+        model,
+        out_dir=tmp_path / "slice_out",
+        machine=m,
+        process=p,
+        filaments=[f1],
+        slicer_bin=fake_bin,
+        profile=PrinterProfile(),
+    )
+    assert len(calls) == 2
+    assert "--export-3mf" in calls[0]
+    assert "--export-3mf" not in calls[1]
+    assert res["ok"] is True
+    assert res["gcode"] is not None and Path(res["gcode"]).name == "plate_1.gcode"
