@@ -24,6 +24,7 @@ Nessuna copia per-vendor: un solo albero, versionato con la repo.
 | `inspecting-geometry/` | preview PNG / vision | `python scripts/u1 preview` |
 | `validating-dfam/` | manifold, piatto, sbalzi, appoggio, pareti deterministiche | `python scripts/u1 dfam` |
 | `assembling-3mf/` | 3MF Core compliant + `model_settings.config` + handoff multi-parte | `python scripts/u1 assemble` / `u1 handoff` / `u1 open` |
+| `publishing-marketplace/` | raccolta dati e pacchetto standardizzato per pubblicazione su marketplace (MakerWorld, Printables, Cults3D, Etsy) | `python scripts/u1 publish-pack` |
 | `slicing-orca/` | profili, slicing con override, ottimizzazione slicer-aware (3 varianti) e confronto | `python scripts/u1 profiles` / `u1 slice --set` / `u1 check-gcode` / `u1 compare-slices` |
 | `controlling-u1/` | Moonraker U1 e Klipper generico (Livello 1 upload / Livello 2 preflight + start) | `python scripts/u1 printer` |
 

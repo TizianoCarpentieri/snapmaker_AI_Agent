@@ -28,6 +28,7 @@ def main(argv: list[str] | None = None) -> int:
             "  u1 dfam SRC [--allow-full-bed]\n"
             "  u1 assemble TOOLMAP.json -o OUT.3mf\n"
             "  u1 handoff STL_OR_TOOLMAP -d models/nome [--tool T0 --material PLA] [--part ...]\n"
+            "  u1 publish-pack MODEL -d DIR [--slug S --gcode G --etsy-auto-qem --bundle-zip Z]\n"
             "  u1 open FILE.3mf          open in configured slicer GUI\n"
             "  u1 slice MODEL -d DIR [--machine M --process P --filament F --set K=V ...]\n"
             "  u1 check-gcode FILE       validate .gcode / .gcode.3mf safety & human summary\n"
@@ -90,6 +91,9 @@ def main(argv: list[str] | None = None) -> int:
         return m(rest)
     if cmd == "handoff":
         from u1tools.assemble import main_handoff as m
+        return m(rest)
+    if cmd == "publish-pack":
+        from u1tools.publish_pack import main as m
         return m(rest)
     if cmd == "open":
         from u1tools.open_orca import main as m

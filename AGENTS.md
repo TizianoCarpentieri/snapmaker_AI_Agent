@@ -46,6 +46,7 @@ Follow this order on every new PC or new request:
    - For organic/figurative sculptures — or PCs without a strong NVIDIA GPU — honestly propose **[Hyper3D Rodin MCP](skills/rodin-mcp/SKILL.md)**: if unconfigured, guide the user to add `https://api.hyper3d.com/api/mcp` (or `@hyper3d/cli`); if configured, guide OAuth sign-in if needed; **always present a clear, tailored action plan and wait for explicit consent before generating or spending credits**.
    - Follow [skills/u1-pipeline/SKILL.md](skills/u1-pipeline/SKILL.md): converge on `preview → dfam → visual approval → handoff` (`models/<name>/part.3mf` + slicer guide).
    - Once the `.3mf` is approved, confirm **which slicer** the user will use, consult its **official documentation** (never guess setting names), and present **3 concrete print variants** (Maximum Safety & Detail · Balanced · Fast & Material-Saving) comparing **time, reliability/safety, and filament grams** — running real `u1 slice --set ...` + `u1 check-gcode` + `u1 compare-slices` whenever a CLI slicer is available.
+   - When the user asks to **publish or package a model for 3D-printing marketplaces** (MakerWorld, Printables, Cults3D, Etsy), follow [skills/publishing-marketplace/SKILL.md](skills/publishing-marketplace/SKILL.md) and run `python scripts/u1 publish-pack` to collect verified STL/3MF/Etsy (`<= 20 MB`, `<= 5` files, `<= 70` chars), `PRINT_GUIDE.txt`, DfAM/slicer/G-code metrics, renders, and `publish_manifest.json` (`1.0`).
 
 ## Geometry & AI 3D guardrails
 
