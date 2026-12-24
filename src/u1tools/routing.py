@@ -10,7 +10,7 @@ from u1tools.iojson import emit
 from u1tools.paths import load_dotenv, repo_root
 from u1tools.profile import load_profile
 
-ENGINES = ("trellis2", "pixal3d", "direct3d", "fal-meshy")
+ENGINES = ("trellis2", "pixal3d", "pixal3d-mv", "direct3d", "rodin-mcp", "fal-meshy")
 SKILLS = {"cad": "compiling-cad", "mesh": "editing-mesh", "photo": "image-to-3d",
           "organic": "creating-organic"}
 
@@ -106,7 +106,18 @@ def _collect_missing_actions(
             ))
     else:
         ai3d = status.get("ai3d") or {}
-        if engine == "fal-meshy":
+        if engine == "rodin-mcp":
+            if not tiers.get("ai3d_rodin_mcp", False):
+                actions.append(_action(
+                    "rodin_mcp_setup",
+                    "Configure Hyper3D Rodin MCP (or @hyper3d/cli)",
+                    "Hyper3D Rodin MCP server (https://api.hyper3d.com/api/mcp) or @hyper3d/cli was not detected "
+                    "in local harness configs. Guide the user to add the Streamable HTTP MCP server and sign in "
+                    "via OAuth, or install `@hyper3d/cli` (`npm i -g @hyper3d/cli` + `hyper3d auth`).",
+                    None,
+                    "0 MB (MCP OAuth server) or ~15 MB (@hyper3d/cli)",
+                ))
+        elif engine == "fal-meshy":
             if not tiers.get("ai3d_cloud", False):
                 cloud = ai3d.get("cloud") or {}
                 if not cloud.get("packages", False):
@@ -130,8 +141,8 @@ def _collect_missing_actions(
             if views > 1:
                 actions.append(_action(
                     "pixal3d_single_view",
-                    "Pixal3D supports 1 front view only",
-                    "Use 1 front photo with --engine pixal3d, or switch to trellis2 / direct3d for multi-view workflows.",
+                    "Pixal3D C++ supports 1 front view only",
+                    "Use 1 front photo with --engine pixal3d, or switch to --engine pixal3d-mv / trellis2 for multi-view workflows.",
                     None,
                     "0 MB",
                     requires_confirmation=False,
@@ -144,6 +155,33 @@ def _collect_missing_actions(
                     "python scripts/u1 setup-pack ai3d-local --multiview",
                     "~8.24 GB Pixal3D weights (+ shared TRELLIS decoders)",
                     dry_run_command="python scripts/u1 setup-pack ai3d-local --multiview --dry-run",
+                ))
+        elif engine == "pixal3d-mv":
+            if views < 2:
+                actions.append(_action(
+                    "pixal3d_mv_needs_multiview",
+                    "Pixal3D MV requires 3 or 4 posed views",
+                    "Pass --views 3 or 4 with --engine pixal3d-mv, or use --engine pixal3d for a single front photo.",
+                    None,
+                    "0 MB",
+                    requires_confirmation=False,
+                ))
+            elif not tiers.get(tier, False):
+                actions.append(_action(
+                    "pixal3d_mv_runtime",
+                    "Native Pixal3D Multi-View PyTorch runtime + shape-only weights",
+                    "Requires isolated PyTorch CUDA venv + TencentARC/Pixal3D MV shape-only safetensors (MIT) + DINOv3 (Meta DINOv3 License).",
+                    None,
+                    "~18.8 GB shape-only MV weights + ~4-5 GB PyTorch CUDA runtime",
+                ))
+            if not tiers.get("camera_estimator_mapanything", False):
+                actions.append(_action(
+                    "mapanything_apache",
+                    "Optional camera pose estimator (facebook/map-anything-apache)",
+                    "Only needed for unposed photos without known/turnaround cameras (Apache-2.0, ~4.91 GB).",
+                    None,
+                    "~4.91 GB",
+                    blocking=False,
                 ))
         elif engine == "direct3d":
             if not tiers.get(tier, False):
@@ -172,7 +210,7 @@ def _collect_missing_actions(
                     if "max_vram_mib" in local and not local.get("max_vram_mib"):
                         reason = (
                             "No NVIDIA GPU detected on this PC. Local TRELLIS.2 requires a CUDA GPU "
-                            "(target 24 GB VRAM) — run on your GPU PC or use opt-in --engine fal-meshy."
+                            "(target 24 GB VRAM) — run on your GPU PC or use opt-in --engine rodin-mcp / fal-meshy."
                         )
                     elif local.get("driver_too_old_for_prebuilt"):
                         reason = (
@@ -241,19 +279,37 @@ def route(
         pack, tier, commands = "mesh-edit", "mesh_edit", ["mesh"]
     else:
         cloud = engine == "fal-meshy"
-        pack = "ai3d-cloud" if cloud else "ai3d-local"
-        if cloud:
-            tier = "ai3d_cloud"
+        rodin = engine == "rodin-mcp"
+        if rodin:
+            pack, tier, skill = "rodin-mcp", "ai3d_rodin_mcp", "rodin-mcp"
+        elif cloud:
+            pack, tier = "ai3d-cloud", "ai3d_cloud"
         elif engine == "pixal3d":
-            tier = "ai3d_local_pixal3d"
+            pack, tier = "ai3d-local", "ai3d_local_pixal3d"
+        elif engine == "pixal3d-mv":
+            pack, tier = "ai3d-local", "ai3d_local_pixal3d_mv"
         elif engine == "direct3d":
-            tier = "ai3d_local_direct3d"
+            pack, tier = "ai3d-local", "ai3d_local_direct3d"
         else:
-            tier = "ai3d_local_multiview" if views > 1 else "ai3d_local"
-        commands = ["concept", "approve 2D image", "photo"] if case == "organic" else ["photo"]
-    setup = f"u1 setup-pack {pack}" + (" --multiview" if tier in {"ai3d_local_multiview", "ai3d_local_pixal3d", "ai3d_local_direct3d"} else "")
+            pack, tier = "ai3d-local", ("ai3d_local_multiview" if views > 1 else "ai3d_local")
+        if rodin:
+            commands = (
+                ["concept", "approve 2D image", "detailed plan & consent", "rodin-mcp generate", "mesh repair/base"]
+                if case == "organic"
+                else ["detailed plan & consent", "rodin-mcp generate", "mesh repair/base"]
+            )
+        else:
+            commands = ["concept", "approve 2D image", "photo"] if case == "organic" else ["photo"]
+    if pack == "rodin-mcp":
+        setup = "Configure Hyper3D Rodin MCP (https://api.hyper3d.com/api/mcp) or @hyper3d/cli — see skills/rodin-mcp/SKILL.md"
+    else:
+        setup = f"u1 setup-pack {pack}" + (" --multiview" if tier in {"ai3d_local_multiview", "ai3d_local_pixal3d", "ai3d_local_direct3d"} else "")
     core_ok = bool(tiers.get("core", True))
-    workflow_ready = bool(tiers.get(tier, False)) and not (engine == "pixal3d" and views > 1)
+    workflow_ready = (
+        bool(tiers.get(tier, False))
+        and not (engine == "pixal3d" and views > 1)
+        and not (engine == "pixal3d-mv" and views < 2)
+    )
     slicing_ready = bool(tiers.get("slicing", False))
     ready = bool(core_ok and workflow_ready and (slicing_ready if need_slice else True))
     missing_actions = _collect_missing_actions(case, status, tier, views, engine, need_slice)
@@ -286,8 +342,10 @@ def route(
         "opt_in": ["slice", "check-gcode", "printer upload (print=false)"],
         "level_2": ["printer preflight", "human confirmation", "printer start"],
         "autonomy_level": status["profile"]["autonomy_level"],
-        **({"engine": engine, "views": views, "paid_cloud": engine == "fal-meshy",
-            "cloud_available": tiers["ai3d_cloud"], "automatic_fallback": False}
+        **({"engine": engine, "views": views, "paid_cloud": engine in {"fal-meshy", "rodin-mcp"},
+            "cloud_available": tiers.get("ai3d_cloud", False),
+            "rodin_mcp_available": tiers.get("ai3d_rodin_mcp", False),
+            "automatic_fallback": False}
            if case in {"photo", "organic"} else {}),
     }
 

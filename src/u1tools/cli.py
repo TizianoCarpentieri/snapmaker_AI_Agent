@@ -22,11 +22,14 @@ def main(argv: list[str] | None = None) -> int:
             "  u1 profiles list|flatten|sync ...\n"
             "  u1 compile SRC [-o OUT]\n"
             "  u1 preview SRC [-d DIR] [--views iso,top,front,right]\n"
+            "  u1 eval benchmark|compare ...  objective 2D/3D pinhole evaluation (P0)\n"
+            "  u1 mv-check MANIFEST [-d DIR]  multi-view consistency check & 2D fix guides (P1)\n"
+            "  u1 mv-reconstruct IMGS -d DIR  camera-aware Pixal3D MV + MapAnything (P1)\n"
             "  u1 dfam SRC [--allow-full-bed]\n"
             "  u1 assemble TOOLMAP.json -o OUT.3mf\n"
             "  u1 handoff STL_OR_TOOLMAP -d models/nome [--tool T0 --material PLA] [--part ...]\n"
             "  u1 open FILE.3mf          open in configured slicer GUI\n"
-            "  u1 slice MODEL -d DIR [--machine M --process P --filament F ...]\n"
+            "  u1 slice MODEL -d DIR [--machine M --process P --filament F --set K=V ...]\n"
             "  u1 check-gcode FILE       validate .gcode / .gcode.3mf safety & human summary\n"
             "  u1 compare-slices FILE FILE ... [--approved FILE]...\n"
             "  u1 printer status|files|snapshot|upload|preflight|start ...\n"
@@ -69,6 +72,15 @@ def main(argv: list[str] | None = None) -> int:
         return m(rest)
     if cmd == "preview":
         from u1tools.preview import main as m
+        return m(rest)
+    if cmd == "eval":
+        from u1tools.eval3d import main as m
+        return m(rest)
+    if cmd == "mv-check":
+        from u1tools.mv_consistency import main as m
+        return m(rest)
+    if cmd == "mv-reconstruct":
+        from u1tools.pixal3d_mv import main as m
         return m(rest)
     if cmd == "dfam":
         from u1tools.dfam import main as m

@@ -13,7 +13,7 @@ Nessuna cartella per-vendor (`.claude/`, `.cursor/`, `.grok/`):
 | `AGENTS.md` | Unico file agente nella radice: gate prontezza/conferma e regole universali |
 | `docs/KNOWLEDGE.md` + `printers/<id>.md` | Manuale operativo universale + scheda hardware della stampante attiva |
 | `.u1/profile.json` *(locale, gitignored)* | Profilo stampante attivo (volume, ugello, estrusori, slicer, backend, autonomia 0/1/2) |
-| `skills/<nome>/SKILL.md` | 12 procedure universali |
+| `skills/<nome>/SKILL.md` | 13 procedure universali (inclusa `rodin-mcp`) |
 | `python scripts/u1 …` | CLI deterministico JSON (funziona anche senza MCP) |
 
 ---
@@ -26,6 +26,7 @@ Nessuna cartella per-vendor (`.claude/`, `.cursor/`, `.grok/`):
 | **core_llm_cad_loop** | Core e OpenSCAD per SCAD oppure build123d per CAD Python | Solo CAD |
 | **mesh_edit** / **mesh_voxel** | Trimesh e Manifold / anche scikit-image per voxel | Modifiche CPU / remesh |
 | **ai3d_local** / **ai3d_local_multiview** | NVIDIA, CLI e pesi di forma, supporto `--view` per più viste | Solo inferenza locale |
+| **ai3d_rodin_mcp** | Server MCP Hyper3D Rodin (`https://api.hyper3d.com/api/mcp`, OAuth) o `@hyper3d/cli` | Opt-in consigliato per organico / PC senza GPU |
 | **ai3d_cloud** | Pacchetti separati e chiave fal configurata | Solo con consenso e fatturazione |
 | **slicer_gui** | Almeno uno slicer rilevato (Snapmaker Orca / OrcaSlicer / Bambu Studio / PrusaSlicer / Cura) | No (puoi comunque esportare `.3mf` e spostarlo) |
 | **slicing** | Slicer CLI (Orca / Snapmaker Orca / Bambu) **+** profili JSON **flattened** pronti (`u1 profiles sync`) | Solo per Livello 1 / 2 |
@@ -126,5 +127,5 @@ La licenza della repository non copre automaticamente modelli o servizi. Verific
 
 **Stato collaudo sul campo (2026-12-20 — RTX 3090 24 GB, driver `610.88`, Windows):**
 - **Verificati:** installazione/rilevamento Snapmaker Orca v2.4.2 (`snapmaker-orca.exe`), profili flattened U1 (`u1 profiles sync` con supporto BOM `utf-8-sig`), slicing reale CLI + GUI Snapmaker Orca 2.4.2, esportazione `.3mf` nativo 2.4.2 riproducibile tra PC, validazione G-code a piena altezza (`u1 check-gcode` con `M83`/`G90`/`E.xxxx`/`G2-G3`) e confronto varianti (`u1 compare-slices`), compilazione Windows multi-vista `trellis-cli.exe` + `post-replay.exe` (`6b9d57fb`, CUDA 13.5 + VS 2022 BuildTools, SM 86), iniezione automatica CUDA PATH da registro (`trellis.runtime_env`), audit cutout `BiRefNet --bg-only`, inferenza locale **TRELLIS.2** Single-View (`512`/`1024`/`1536`) e Multi-View `MV3`/`MV4` (`1024`, `--band 1`, `--view PATH:AZ:EL`, `--refine-mesh`), **Pixal3D** (`1024`/`1536`, `--fov`, gestione nativa frame Y-up `.post`), **Direct3D-V3** (`1024`, puro e `--coarse-mesh`, tetto sicuro `--d3d-max-tokens 56000 < 65535`), solidificazione lossless + livellamento SVD 36 settori (`u1 mesh solidify --level-tilt`) e decimazione GPU/C++ QEM via `post-replay` OBJ (`--target-faces`), tutto senza OOM sui 24 GB VRAM.
-- **Note tecniche:** in upstream `post_replay.cpp:206` la somma di 4 `fread()` viene valutata da destra a sinistra da MSVC `/O2` (`rc=1` sui `.post`), per cui la QEM passa dal formato OBJ puro (`decimate_qem_obj`, con fallback watertight senza semplificazione greedy). Verificare sempre la licenza dei pesi addizionali (`Pixal3D`, `Direct3D-V3` MIT; Hunyuan3D 2.0/2.1 escluso in UE).
+- **Note tecniche:** in upstream `post_replay.cpp:206` la somma di 4 `fread()` viene valutata da destra a sinistra da MSVC `/O2` (`rc=1` sui `.post`), per cui la QEM passa dal formato OBJ puro (`decimate_qem_obj`, con fallback watertight senza semplificazione greedy). Verificare sempre la licenza dei pesi addizionali (`Pixal3D`, `Direct3D-V3` MIT; Hunyuan3D 2.0/2.1 escluso in UE). I benchmark di caso studio sono indicizzati in `PROJECT_INDEX.md`.
 - **Ancora aperto al collaudo:** `--multiview` a `1536` e sweep ad alto numero di step (`30–50`), pre-processing fotografico anti-layer-line FDM + normal maps (`Hi3DGen` / `StableNormal` / 2DGS-NeuS2), API cloud `fal-meshy` reale opt-in e stampa fisica su macchina. Mantieni privati input e credenziali.

@@ -416,3 +416,97 @@ def test_route_pixal3d_and_direct3d_engines(monkeypatch, capsys):
 
     miss_d3d = _call(capsys, "route", "photo", "--engine", "direct3d")
     assert miss_d3d["ready"] is False and miss_d3d["missing_actions"][0]["id"] == "direct3d_weights"
+
+
+def test_photo_normalizes_dump_bg_cutouts_and_fov_help(tmp_path, capsys, job, monkeypatch):
+    # Verify multi-cutout normalization preserves all files without clobbering existing targets.
+    d = tmp_path / "cutout_dir"
+    d.mkdir()
+    (d / "raw_cutout.png").write_bytes(b"front")
+    (d / "raw_cutout_1.png").write_bytes(b"side1")
+    (d / "cutout_2.png").write_bytes(b"existing")
+    (d / "raw_cutout_2.png").write_bytes(b"do_not_clobber")
+    found = photo._normalize_cutouts(d)
+    names = [Path(p).name for p in found]
+    assert names == ["cutout.png", "cutout_1.png", "cutout_2.png", "raw_cutout_2.png"]
+    assert (d / "cutout.png").read_bytes() == b"front"
+    assert (d / "cutout_1.png").read_bytes() == b"side1"
+    assert (d / "cutout_2.png").read_bytes() == b"existing"
+    assert (d / "raw_cutout_2.png").read_bytes() == b"do_not_clobber"
+
+    # End-to-end u1 photo exposes ai3d/cutout.png when --dump-bg writes raw_cutout.png.
+    def generate(args, root, folder, names_in):
+        Image.new("RGBA", (32, 32), (255, 0, 0, 255)).save(folder / "raw_cutout.png")
+        trimesh.creation.icosphere(subdivisions=2).export(folder / "raw.glb")
+        photo._normalize_cutouts(folder)
+
+    monkeypatch.setattr(photo, "_generate", generate)
+    res = _call(capsys, *job, "--dump-bg")
+    out = job[3]
+    assert Path(res["cutout"]) == out / "ai3d" / "cutout.png"
+    assert (out / "ai3d" / "cutout.png").is_file()
+    assert not (out / "ai3d" / "raw_cutout.png").exists()
+
+    # --fov help must document horizontal FoV (matching trellis-cli --help).
+    with pytest.raises(SystemExit) as exc:
+        photo.main(["--help"])
+    assert exc.value.code == 0
+    help_out = capsys.readouterr().out
+    assert "horizontal FoV" in help_out
+    assert "vertical FoV" not in help_out
+
+
+def test_rodin_mcp_probe_and_route(tmp_path, monkeypatch, capsys):
+    # 1. Probe offline without hyper3d CLI or MCP config -> configured=False
+    empty_cfg = tmp_path / "mcp_empty.json"
+    empty_cfg.write_text(json.dumps({"mcpServers": {"other": {"serverUrl": "https://example.com"}}}), encoding="utf-8")
+    monkeypatch.setenv("U1_MCP_CONFIG_PATH", str(empty_cfg))
+    monkeypatch.setattr(doctor.shutil, "which", lambda _name: None)
+    probe_none = doctor._probe_rodin_mcp()
+    assert probe_none["configured"] is False
+    assert probe_none["mcp_configured"] is False
+    assert probe_none["endpoint"] == "https://api.hyper3d.com/api/mcp"
+
+    # 2. Probe with Hyper3D MCP config (must never leak unrelated secret tokens)
+    rodin_cfg = tmp_path / "mcp_rodin.json"
+    rodin_cfg.write_text(
+        json.dumps({
+            "mcpServers": {
+                "hyper3d": {
+                    "serverUrl": "https://api.hyper3d.com/api/mcp",
+                    "headers": {"Authorization": "Bearer super-secret-never-echo"},
+                }
+            }
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("U1_MCP_CONFIG_PATH", str(rodin_cfg))
+    probe_ok = doctor._probe_rodin_mcp()
+    assert probe_ok["configured"] is True
+    assert probe_ok["mcp_configured"] is True
+    assert "super-secret-never-echo" not in json.dumps(probe_ok)
+
+    # 3. Route photo/organic with --engine rodin-mcp when missing vs configured
+    st_missing = {
+        "tiers": {"core": True, "core_llm_cad_loop": True, "mesh_edit": True,
+                  "ai3d_local": False, "ai3d_rodin_mcp": False, "ai3d_cloud": False, "slicing": False},
+        "profile": {"configured": True, "id": "snapmaker-u1", "autonomy_level": 0},
+    }
+    monkeypatch.setattr(routing, "collect", lambda: st_missing)
+    r_miss = _call(capsys, "route", "organic", "--engine", "rodin-mcp")
+    assert r_miss["ready"] is False
+    assert r_miss["skill"] == "skills/rodin-mcp/SKILL.md"
+    assert Path(r_miss["skill"]).is_file()
+    assert r_miss["missing_actions"][0]["id"] == "rodin_mcp_setup"
+    assert r_miss["paid_cloud"] is True
+
+    st_ready = {
+        **st_missing,
+        "tiers": {**st_missing["tiers"], "ai3d_rodin_mcp": True},
+    }
+    monkeypatch.setattr(routing, "collect", lambda: st_ready)
+    r_ok = _call(capsys, "route", "photo", "--engine", "rodin-mcp")
+    assert r_ok["ready"] is True
+    assert r_ok["rodin_mcp_available"] is True
+    assert "detailed plan & consent" in r_ok["level_0"]
+

@@ -186,3 +186,125 @@ PRINT_END
     res_bad = validate_gcode_text(bad_high_z, profile=PrinterProfile())
     assert res_bad["ok"] is False
     assert "coords_out_of_bed" in {i["code"] for i in res_bad["issues"]}
+
+
+def test_slice_retries_without_export_3mf_on_snapmaker_orca_crash(tmp_path, monkeypatch):
+    """If Snapmaker Orca 2.4.2 CLI crashes with --export-3mf, slice_model retries cleanly and reads plate_1.gcode."""
+    model = tmp_path / "part.3mf"
+    model.write_bytes(b"placeholder")
+    m = tmp_path / "m.json"
+    p = tmp_path / "p.json"
+    f1 = tmp_path / "f1.json"
+    for fp in (m, p, f1):
+        fp.write_text(json.dumps({"name": fp.stem}), encoding="utf-8")
+    fake_bin = tmp_path / "snapmaker-orca.exe"
+    fake_bin.write_text("stub", encoding="utf-8")
+
+    calls: list[list[str]] = []
+
+    class FakeProc:
+        def __init__(self, rc: int, out: str = "", err: str = ""):
+            self.returncode = rc
+            self.stdout = out
+            self.stderr = err
+
+    def fake_run(cmd, **_kw):
+        calls.append(list(cmd))
+        if "--export-3mf" in cmd:
+            return FakeProc(3221225477, err="[sentry] crash")
+        out_dir = Path(cmd[cmd.index("--outputdir") + 1])
+        (out_dir / "plate_1.gcode").write_text(VALID_U1_GCODE, encoding="utf-8")
+        return FakeProc(0, out="ok")
+
+    monkeypatch.setattr("u1tools.slice.subprocess.run", fake_run)
+    res = slice_model(
+        model,
+        out_dir=tmp_path / "slice_out",
+        machine=m,
+        process=p,
+        filaments=[f1],
+        slicer_bin=fake_bin,
+        profile=PrinterProfile(),
+    )
+    assert len(calls) == 2
+    assert "--export-3mf" in calls[0]
+    assert "--export-3mf" not in calls[1]
+    assert res["ok"] is True
+    assert res["gcode"] is not None and Path(res["gcode"]).name == "plate_1.gcode"
+
+
+def test_slice_process_overrides_preserves_base_profile_and_types(tmp_path, monkeypatch):
+    """process_overrides merges cleanly into out_dir/_process_override.json without mutating base profiles."""
+    model = tmp_path / "part.3mf"
+    model.write_bytes(b"placeholder")
+    m = tmp_path / "m.json"
+    p = tmp_path / "p.json"
+    f1 = tmp_path / "f1.json"
+    m.write_text(json.dumps({"name": "m"}), encoding="utf-8")
+    base_process = {
+        "name": "0.20mm Standard",
+        "layer_height": "0.2",
+        "wall_loops": "2",
+        "sparse_infill_density": "15%",
+        "support_style": ["default"],
+    }
+    p.write_text(json.dumps(base_process), encoding="utf-8")
+    f1.write_text(json.dumps({"name": "f1"}), encoding="utf-8")
+    fake_bin = tmp_path / "snapmaker-orca.exe"
+    fake_bin.write_text("stub", encoding="utf-8")
+
+    used_settings: list[str] = []
+
+    class FakeProc:
+        returncode = 0
+        stdout = "ok"
+        stderr = ""
+
+    def fake_run(cmd, **_kw):
+        used_settings.append(cmd[cmd.index("--load-settings") + 1])
+        out_dir = Path(cmd[cmd.index("--outputdir") + 1])
+        (out_dir / "plate_1.gcode").write_text(VALID_U1_GCODE, encoding="utf-8")
+        return FakeProc()
+
+    monkeypatch.setattr("u1tools.slice.subprocess.run", fake_run)
+    out_dir = tmp_path / "v1_safe"
+    res = slice_model(
+        model,
+        out_dir=out_dir,
+        machine=m,
+        process=p,
+        filaments=[f1],
+        process_overrides={
+            "layer_height": "0.16",
+            "wall_loops": 3,
+            "sparse_infill_density": "10%",
+            "support_style": "organic",
+        },
+        slicer_bin=fake_bin,
+        profile=PrinterProfile(),
+    )
+    assert res["ok"] is True
+    ov_file = out_dir / "_process_override.json"
+    assert ov_file.is_file()
+    assert str(ov_file.resolve()) in used_settings[0]
+    ov_data = json.loads(ov_file.read_text(encoding="utf-8"))
+    assert ov_data["layer_height"] == "0.16"
+    assert ov_data["wall_loops"] == "3"
+    assert ov_data["sparse_infill_density"] == "10%"
+    assert ov_data["support_style"] == ["organic"]
+    # Base flattened profile remains untouched
+    assert json.loads(p.read_text(encoding="utf-8")) == base_process
+
+    # Refusing inherits injection via overrides
+    bad = slice_model(
+        model,
+        out_dir=tmp_path / "bad_ov",
+        machine=m,
+        process=p,
+        filaments=[f1],
+        process_overrides={"inherits": "fdm_process_common"},
+        slicer_bin=fake_bin,
+        profile=PrinterProfile(),
+    )
+    assert bad["ok"] is False and "inherits" in bad["error"]
+

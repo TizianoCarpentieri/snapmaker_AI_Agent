@@ -21,6 +21,7 @@ REQUIRED_SKILLS = (
     "compiling-cad",
     "image-to-3d",
     "creating-organic",
+    "rodin-mcp",
     "editing-mesh",
     "inspecting-geometry",
     "validating-dfam",
@@ -30,6 +31,8 @@ REQUIRED_SKILLS = (
     "checking-environment",
     "configuring-printer",
 )
+
+RODIN_MCP_ENDPOINT = "https://api.hyper3d.com/api/mcp"
 
 CORE_IMPORTS = ("numpy", "trimesh", "PIL", "lxml", "requests", "scipy", "rtree", "networkx")
 
@@ -79,6 +82,139 @@ def _blender() -> dict | None:
     return None
 
 
+def _probe_p1_mv_runtime(root: Path) -> dict[str, Any]:
+    """Offline probe for isolated P1 Python/PyTorch Pixal3D MV + MapAnything runtime."""
+    from u1tools.cameras import ai3d_mv_cache_root, ai3d_mv_hf_home, ai3d_mv_venv_dir
+    from u1tools.packs import python_in
+
+    cache_root = ai3d_mv_cache_root(root)
+    venv_dir = ai3d_mv_venv_dir(root)
+    hf_home = ai3d_mv_hf_home(root)
+    py = python_in(venv_dir)
+    pixal_pkgs = False
+    map_pkgs = False
+    missing_pixal_mods: list[str] = []
+    if py.is_file():
+        code, out, _ = _run([
+            str(py), "-c",
+            "import importlib.util as u, json; "
+            "mods = ('torch','triton','flex_gemm','cumesh','o_voxel','natten','pixal3d','mapanything'); "
+            "print(json.dumps({m: bool(u.find_spec(m)) for m in mods}))",
+        ], timeout=12)
+        if code == 0 and out:
+            try:
+                mods = json.loads(out.splitlines()[-1])
+                req_pix = ("torch", "triton", "flex_gemm", "cumesh", "o_voxel", "natten", "pixal3d")
+                missing_pixal_mods = [m for m in req_pix if not mods.get(m)]
+                pixal_pkgs = len(missing_pixal_mods) == 0
+                map_pkgs = bool(mods.get("torch") and mods.get("mapanything"))
+            except Exception:
+                pass
+
+    required_mv = (
+        "ss_dec_conv3d_16l8_fp16.safetensors",
+        "ss_flow_img_dit_1_3B_64_bf16_mv.safetensors",
+        "shape_dec_next_dc_f16c32_fp16.safetensors",
+        "slat_flow_img2shape_dit_1_3B_512_bf16_mv.safetensors",
+        "slat_flow_img2shape_dit_1_3B_1024_bf16_mv.safetensors",
+    )
+    pixal_weights_dir = cache_root / "weights" / "pixal3d_mv"
+    search_roots = [p for p in (pixal_weights_dir, hf_home) if p.is_dir()]
+    found_files: set[str] = set()
+    for base in search_roots:
+        for f in base.rglob("*.safetensors"):
+            if f.is_file() and f.stat().st_size > 1_000_000:
+                found_files.add(f.name)
+    missing_mv = [name for name in required_mv if name not in found_files]
+
+    dinov3_dir = cache_root / "weights" / "dinov3_vitl16"
+    dinov3_ok = (
+        (dinov3_dir / "config.json").is_file()
+        and any(f.stat().st_size > 500_000_000 for f in dinov3_dir.glob("*.safetensors"))
+    ) or any(
+        f.stat().st_size > 500_000_000
+        for base in ([hf_home / "hub" / "models--camenduru--dinov3-vitl16-pretrain-lvd1689m"]
+                     if (hf_home / "hub" / "models--camenduru--dinov3-vitl16-pretrain-lvd1689m").is_dir() else [])
+        for f in base.rglob("*.safetensors")
+    )
+
+    map_weights_dir = cache_root / "weights" / "map_anything_apache"
+    map_weights_ok = any(
+        (p / "model.safetensors").is_file() and (p / "model.safetensors").stat().st_size > 1_000_000_000
+        for p in (map_weights_dir,)
+    ) or any(
+        f.name == "model.safetensors" and f.stat().st_size > 4_000_000_000
+        for base in ([hf_home / "hub" / "models--facebook--map-anything-apache"] if (hf_home / "hub" / "models--facebook--map-anything-apache").is_dir() else [])
+        for f in base.rglob("model.safetensors")
+    )
+
+    return {
+        "cache_dir": str(cache_root),
+        "venv": str(venv_dir),
+        "hf_home": str(hf_home),
+        "python": str(py) if py.is_file() else None,
+        "pixal3d_mv": {
+            "packages": pixal_pkgs,
+            "missing_modules": missing_pixal_mods,
+            "weights_dir": str(pixal_weights_dir),
+            "missing_weights": missing_mv,
+            "dinov3_present": dinov3_ok,
+        },
+        "mapanything": {
+            "packages": map_pkgs,
+            "weights_present": map_weights_ok,
+            "license": "Apache-2.0",
+        },
+    }
+
+
+def _probe_rodin_mcp() -> dict[str, Any]:
+    """Read-only local probe for Hyper3D Rodin MCP configuration and @hyper3d/cli. Never reads or exposes tokens."""
+    cli_path = shutil.which("hyper3d")
+    home = Path.home()
+    candidates: list[Path] = []
+    override = os.getenv("U1_MCP_CONFIG_PATH", "").strip()
+    if override:
+        candidates.extend(Path(p.strip()).expanduser() for p in override.split(os.pathsep) if p.strip())
+    else:
+        candidates.extend([
+            home / ".gemini" / "config" / "mcp_config.json",
+            home / ".gemini" / "antigravity" / "mcp_config.json",
+            home / ".claude.json",
+            home / ".claude" / "settings.json",
+            home / ".cursor" / "mcp.json",
+            home / ".codex" / "config.toml",
+            home / ".config" / "Claude" / "claude_desktop_config.json",
+        ])
+        appdata = os.getenv("APPDATA", "").strip()
+        if appdata:
+            candidates.append(Path(appdata) / "Claude" / "claude_desktop_config.json")
+
+    seen: set[str] = set()
+    configs_found: list[str] = []
+    for path in candidates:
+        key = str(path).lower()
+        if key in seen or not path.is_file():
+            continue
+        seen.add(key)
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        low = text.lower()
+        if "api.hyper3d.com/api/mcp" in low or '"hyper3d"' in low or "[mcp_servers.hyper3d]" in low:
+            configs_found.append(str(path))
+
+    return {
+        "configured": bool(configs_found or cli_path),
+        "mcp_configured": bool(configs_found),
+        "mcp_configs_found": configs_found,
+        "cli_path": cli_path,
+        "endpoint": RODIN_MCP_ENDPOINT,
+        "requires_opt_in": True,
+    }
+
+
 def _optional_status(root: Path) -> dict:
     from u1tools import trellis
     from u1tools.packs import python_in
@@ -97,6 +233,8 @@ def _optional_status(root: Path) -> dict:
         cloud = _run([str(py), "-I", "-c",
                       "import importlib.util as u, sys; sys.exit(not all(u.find_spec(n) for n in "
                       "('PIL','rembg','onnxruntime','requests')))"])[0] == 0
+    p1_mv = _probe_p1_mv_runtime(root)
+    rodin_mcp = _probe_rodin_mcp()
     return {
         "nvidia": nvidia, "blender": _blender(),
         "cuda_toolkit": {"nvcc": nvcc, "version": version if code == 0 else None},
@@ -110,6 +248,14 @@ def _optional_status(root: Path) -> dict:
                       "direct3d_missing_weights": direct3d_missing,
                       "driver_too_old_for_prebuilt": trellis.driver_too_old(nvidia["devices"]),
                       "max_vram_mib": max((gpu["vram_mib"] for gpu in nvidia["devices"]), default=0)},
+            "pixal3d_mv": {
+                "cache_dir": p1_mv["cache_dir"],
+                "venv": p1_mv["venv"],
+                "python": p1_mv["python"],
+                **p1_mv["pixal3d_mv"],
+            },
+            "mapanything": p1_mv["mapanything"],
+            "rodin_mcp": rodin_mcp,
             "cloud": {"engine": "fal-meshy", "packages": cloud,
                       "key_configured": bool(os.getenv("FAL_KEY", "").strip()), "requires_opt_in": True},
         },
@@ -307,7 +453,22 @@ def collect(root: Path | None = None) -> dict[str, Any]:
         local_ready = False
     pixal3d_ready = bool(local_base_ready and local["cli"].get("models") and not local["pixal3d_missing_weights"])
     direct3d_ready = bool(local_base_ready and local["cli"].get("models") and not local["direct3d_missing_weights"])
+    mv_info = ai.get("pixal3d_mv") or {}
+    map_info = ai.get("mapanything") or {}
+    pixal3d_mv_ready = bool(
+        mesh_ready
+        and local["max_vram_mib"]
+        and mv_info.get("packages")
+        and not mv_info.get("missing_weights")
+        and mv_info.get("dinov3_present")
+    )
+    mapanything_ready = bool(
+        core_ok and local["max_vram_mib"] and map_info.get("packages") and map_info.get("weights_present")
+    )
     cloud_ready = mesh_ready and ai["cloud"]["packages"] and ai["cloud"]["key_configured"]
+    rodin_info = ai.get("rodin_mcp") or {}
+    rodin_ready = bool(core_ok and rodin_info.get("configured"))
+    any_local_ai3d = bool(local_ready or pixal3d_ready or pixal3d_mv_ready or direct3d_ready)
     cad_ready = core_ok and (bool(scad_info and scad_info["ok"]) or optional["build123d"])
     if local["max_vram_mib"] and local["max_vram_mib"] < 24 * 1024:
         warnings.append("Below the 24 GiB target. Try --resolution 512 first. VRAM use depends on the subject.")
@@ -348,6 +509,16 @@ def collect(root: Path | None = None) -> dict[str, Any]:
         "path_uv": bool(shutil.which("uv")),
         "errors": errors,
         "warnings": warnings,
+        "capabilities": {
+            "local_ai3d": any_local_ai3d,
+            "local_gpu_vram_mib": local["max_vram_mib"],
+            "cad": cad_ready,
+            "cad_backends": [b for b, ok in (("openscad", bool(scad_info and scad_info["ok"])), ("build123d", optional["build123d"])) if ok],
+            "image_and_mesh_verification": mesh_ready,
+            "rodin_mcp": rodin_ready,
+            "slicing_cli": slicing_ready,
+            "slicer_gui": active_slicer_bin is not None,
+        },
         "tiers": {
             "core": core_ok,
             "core_llm_cad_loop": cad_ready,
@@ -356,7 +527,10 @@ def collect(root: Path | None = None) -> dict[str, Any]:
             "ai3d_local": local_ready,
             "ai3d_local_multiview": local_ready and local["cli"]["multiview"],
             "ai3d_local_pixal3d": pixal3d_ready,
+            "ai3d_local_pixal3d_mv": pixal3d_mv_ready,
             "ai3d_local_direct3d": direct3d_ready,
+            "camera_estimator_mapanything": mapanything_ready,
+            "ai3d_rodin_mcp": rodin_ready,
             "ai3d_cloud": cloud_ready,
             "slicing": slicing_ready,
             "slicer_gui": active_slicer_bin is not None,

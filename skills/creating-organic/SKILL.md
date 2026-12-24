@@ -16,4 +16,4 @@ python scripts/u1 photo models/busto/concept.png --concept --height-mm 140 -d mo
 python scripts/u1 photo models/busto/concept.png --concept --approved-sha256 HASH --height-mm 140 -d models/busto
 ```
 
-Segui [image-to-3d](../image-to-3d/SKILL.md) per generazione, eventuale consenso separato al cloud, controlli delle PNG e DfAM. Confronta il risultato da tutti i lati. Non chiudere la consegna se manca un dettaglio essenziale, anche con DfAM verde. Chiedi l'approvazione del 3D separatamente.
+Segui [image-to-3d](../image-to-3d/SKILL.md) (locale GPU) oppure [rodin-mcp](../rodin-mcp/SKILL.md) (Hyper3D Rodin MCP, consigliato per volti/personaggi/sculture 360° o PC senza GPU dedicata, sempre previa verifica setup/auth e consenso sul piano dettagliato). Dopo la generazione esegui sempre i controlli delle 7 PNG e `u1 dfam`, confronta il risultato da tutti i lati e chiudi con le 3 varianti di stampa calibrate sullo slicer scelto dall'utente ([slicing-orca](../slicing-orca/SKILL.md)). Non chiudere la consegna se manca un dettaglio essenziale, anche con DfAM verde. Chiedi l'approvazione del 3D separatamente.

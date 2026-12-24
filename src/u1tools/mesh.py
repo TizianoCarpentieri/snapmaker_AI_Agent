@@ -60,6 +60,50 @@ def _summary(mesh: trimesh.Trimesh) -> dict[str, Any]:
     }
 
 
+def _shell_inside_outer(shell: trimesh.Trimesh, outer: trimesh.Trimesh) -> bool:
+    """Robustly check if a cavity shell lies inside an enclosing outer shell."""
+    tol = max(1e-4, float(np.max(outer.extents)) * 1e-4)
+    if not (np.all(shell.bounds[0] >= outer.bounds[0] - tol)
+            and np.all(shell.bounds[1] <= outer.bounds[1] + tol)):
+        return False
+    center = shell.bounds.mean(axis=0)
+    verts = np.asarray(shell.vertices, dtype=np.float64)
+    probes = [center]
+    if len(verts):
+        step = max(1, len(verts) // 8)
+        sample = verts[::step][:8]
+        probes.append(sample.mean(axis=0))
+        dirs = center - sample
+        norms = np.linalg.norm(dirs, axis=1, keepdims=True)
+        nudge = min(tol * 0.5, 1e-3)
+        nudged = sample + np.where(norms > 1e-12, dirs / np.maximum(norms, 1e-12) * nudge, 0.0)
+        probes.extend(nudged)
+    try:
+        return bool(np.any(outer.contains(np.asarray(probes, dtype=np.float64))))
+    except Exception:
+        return False
+
+
+def _strip_internal_voids(mesh: trimesh.Trimesh, *, drop_micro_specks: bool = False) -> tuple[trimesh.Trimesh, int]:
+    """Remove negative-volume trapped cavity shells (and optional sub-millimetre QEM specks)."""
+    shells = mesh.split(only_watertight=False, repair=False)
+    if len(shells) <= 1:
+        return mesh, 0
+    pos_vols = [float(s.volume) for s in shells if s.is_watertight and s.volume > 0]
+    speck_vol = max(1e-3, max(pos_vols) * 1e-7) if (drop_micro_specks and pos_vols) else 0.0
+    kept = []
+    for s in shells:
+        if s.is_watertight and s.volume <= 0:
+            continue
+        if drop_micro_specks and s.is_watertight and len(s.faces) <= 8 and float(s.volume) < speck_vol:
+            continue
+        kept.append(s)
+    removed = len(shells) - len(kept)
+    if not kept or removed == 0:
+        return mesh, 0
+    return trimesh.util.concatenate(kept), removed
+
+
 def _bodies(mesh: trimesh.Trimesh, *, repair: bool) -> list[trimesh.Trimesh]:
     """Keep inner shells of hollow solids with their outer wall."""
     if repair:
@@ -86,9 +130,7 @@ def _bodies(mesh: trimesh.Trimesh, *, repair: bool) -> list[trimesh.Trimesh]:
             for group in reversed(groups):
                 outer = group[0]
                 if (outer.is_watertight and shell.volume * outer.volume < 0
-                        and np.all(shell.bounds[0] > outer.bounds[0])
-                        and np.all(shell.bounds[1] < outer.bounds[1])
-                        and outer.contains(shell.vertices[:1])[0]):
+                        and _shell_inside_outer(shell, outer)):
                     group.append(shell)
                     break
             else:
@@ -202,7 +244,13 @@ def _separate_stl_pinches(mesh: trimesh.Trimesh) -> trimesh.Trimesh | None:
     dup = counts[inv] > 1
     if not np.any(dup):
         return None
-    v[dup] -= fixed.vertex_normals[dup] * (max_ext * 1e-4)
+    z_floor = float(v[:, 2].min())
+    delta = fixed.vertex_normals[dup] * (max_ext * 1e-4)
+    # Keep flat Z=0 bed-contact vertices coplanar so pinch separation never breaks bed_contact_area_mm2.
+    on_floor = v[dup, 2] <= z_floor + 1e-4
+    delta[on_floor, 2] = 0.0
+    v[dup] -= delta
+    v[:, 2] = np.maximum(v[:, 2], z_floor)
     return trimesh.Trimesh(v, f, process=False)
 
 
@@ -280,7 +328,7 @@ def solidify_hollow(mesh: trimesh.Trimesh, *, grid_n: int = 260, erode_mm: float
     Leaves 100% of exterior surface triangles untouched while converting hollow thin shells
     into watertight solid volumes with a flat circular bed contact at Z=0.
     """
-    from scipy.ndimage import binary_dilation, binary_erosion, binary_fill_holes
+    from scipy.ndimage import binary_dilation, binary_erosion, binary_fill_holes, label
 
     _positive(erode_mm, "erode-mm")
     if cut_mm < 0 or not math.isfinite(cut_mm):
@@ -376,6 +424,18 @@ def solidify_hollow(mesh: trimesh.Trimesh, *, grid_n: int = 260, erode_mm: float
     if k_lo > 0:
         core[:, :, :k_lo] = False
 
+    # Drop isolated floating micro-voxel specks created by erosion in narrow appendages
+    # while keeping every substantial interior core region (e.g. head + torso split across a narrow neck).
+    labels, n_comp = label(core)
+    if n_comp > 1:
+        counts = np.bincount(labels.ravel())
+        counts[0] = 0
+        largest_lbl = int(np.argmax(counts))
+        min_keep_vox = max(27, int(round(10.0 / (step ** 3))))
+        keep_labels = {lbl for lbl in range(1, n_comp + 1) if int(counts[lbl]) >= min_keep_vox}
+        keep_labels.add(largest_lbl)
+        core = np.isin(labels, list(keep_labels))
+
     import manifold3d as md
 
     core_mesh = _voxel_boundary_mesh(core, lo, step, float(bmin[2]))
@@ -393,6 +453,7 @@ def solidify_hollow(mesh: trimesh.Trimesh, *, grid_n: int = 260, erode_mm: float
         united = united.trim_by_plane((0.0, 0.0, 1.0), cut_z)
         united = united.translate((0.0, 0.0, -cut_z))
     out = _as_mesh(united)
+    out, removed_voids = _strip_internal_voids(out, drop_micro_specks=True)
     obmin, obmax = out.bounds
     out.apply_translation([
         -0.5 * float(obmin[0] + obmax[0]),
@@ -406,6 +467,7 @@ def solidify_hollow(mesh: trimesh.Trimesh, *, grid_n: int = 260, erode_mm: float
         "input_volume_mm3": round(input_vol, 2) if input_vol is not None else None,
         "core_volume_mm3": round(float(sol_core.volume()), 2),
         "leveled_deg": leveled_deg,
+        "removed_internal_voids": removed_voids,
     }
     return out, info
 
@@ -447,6 +509,9 @@ def process_photo(source: Path, output: Path, *, height_mm: float, cut_mm: float
 
             mesh = trellis.decimate_qem_obj(mesh, qem_bin, target_faces)
             mesh = _reseat_flat_base(mesh, height_mm)
+            if solidify:
+                mesh, qem_voids = _strip_internal_voids(mesh, drop_micro_specks=True)
+                changes["removed_internal_voids"] = int(changes.get("removed_internal_voids", 0)) + qem_voids
             changes["decimated_target_faces"] = target_faces
         return {**_export(mesh, output, source), **changes}
     except Exception as exc:
@@ -456,6 +521,18 @@ def process_photo(source: Path, output: Path, *, height_mm: float, cut_mm: float
 def split_bodies(mesh: trimesh.Trimesh, source: Path, directory: Path, profile: PrinterProfile,
                  assignments: str | None = None) -> dict:
     bodies = _bodies(mesh, repair=False)
+    pos_vols = [float(b.volume) for b in bodies if b.is_watertight and b.volume > 0]
+    dropped_voids = 0
+    if pos_vols:
+        max_pos = max(pos_vols)
+        filtered = []
+        for body in bodies:
+            if body.is_watertight and body.volume <= 0 and abs(float(body.volume)) < max_pos * 1e-4:
+                dropped_voids += 1
+                continue
+            filtered.append(body)
+        if filtered:
+            bodies = filtered
     tools = ([tool.strip().upper() for tool in assignments.split(",")]
              if assignments is not None else ["T0"] * len(bodies))
     if len(tools) != len(bodies) or any(t not in profile.valid_tools() for t in tools):
@@ -480,10 +557,13 @@ def split_bodies(mesh: trimesh.Trimesh, source: Path, directory: Path, profile: 
                         "touchscreen": profile.tool_info(tool)["display"]})
     toolmap.write_text(json.dumps({"title": source.stem, "objects": objects}, indent=2),
                        encoding="utf-8")
-    return {"ok": True, "tool": "u1-mesh", "toolmap": str(toolmap), "objects": objects,
-            "overlapping_bodies": overlaps, "hint": (
-                "Resolve overlapping bodies with mesh boolean difference before handoff."
-                if overlaps else "Preview and check DfAM before handoff.")}
+    result = {"ok": True, "tool": "u1-mesh", "toolmap": str(toolmap), "objects": objects,
+              "overlapping_bodies": overlaps, "hint": (
+                  "Resolve overlapping bodies with mesh boolean difference before handoff."
+                  if overlaps else "Preview and check DfAM before handoff.")}
+    if dropped_voids:
+        result["dropped_negative_shells"] = dropped_voids
+    return result
 
 
 def _voxel(mesh: trimesh.Trimesh, pitch: float) -> trimesh.Trimesh:
@@ -536,6 +616,8 @@ def run(args: argparse.Namespace) -> dict:
             target_h = float(args.height_mm) if args.height_mm is not None else float(solid_mesh.extents[2])
             solid_mesh = trellis.decimate_qem_obj(solid_mesh, qem_bin, args.target_faces)
             solid_mesh = _reseat_flat_base(solid_mesh, target_h)
+            solid_mesh, qem_voids = _strip_internal_voids(solid_mesh, drop_micro_specks=True)
+            info["removed_internal_voids"] = int(info.get("removed_internal_voids", 0)) + qem_voids
             info["decimated_target_faces"] = args.target_faces
         return {**_export(solid_mesh, args.out, args.source), **info}
     if args.action == "boolean":

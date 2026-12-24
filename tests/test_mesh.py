@@ -216,3 +216,101 @@ def test_solidify_hollow_open_bottom_shell_restores_solid_volume_and_flat_base(t
     # Hollow shell volume is ~31 cm3; solidified cylinder volume should jump close to full ~117 cm3.
     assert info["volume_mm3"] > hollow.volume * 3.0
     assert info["volume_mm3"] == pytest.approx(outer_m.volume, rel=0.08)
+    shells = mesh.load_mesh(out).split(only_watertight=False, repair=False)
+    assert all(s.volume > 0 for s in shells)
+
+
+def test_solidify_drops_isolated_voxel_islands_and_trapped_voids(tmp_path):
+    import manifold3d as md
+
+    # Hollow vase with a narrow upper bulge that would create a disconnected eroded voxel island.
+    outer_m = trimesh.creation.cylinder(radius=22.0, height=55.0, sections=40).apply_translation([0, 0, 27.5])
+    inner_m = trimesh.creation.cylinder(radius=19.0, height=53.0, sections=40).apply_translation([0, 0, 25.0])
+    lobe_out = trimesh.creation.icosphere(subdivisions=2, radius=6.5).apply_translation([27.5, 0, 42.0])
+    lobe_in = trimesh.creation.icosphere(subdivisions=2, radius=4.8).apply_translation([27.5, 0, 42.0])
+    bridge = trimesh.creation.box(extents=[8.0, 3.0, 3.0]).apply_translation([21.5, 0, 42.0])
+    def _m(t):
+        return md.Manifold(md.Mesh(np.asarray(t.vertices, dtype=np.float32), np.asarray(t.faces, dtype=np.uint32)))
+    raw = ((_m(outer_m) - _m(inner_m)) + (_m(lobe_out) - _m(lobe_in)) + _m(bridge)).to_mesh()
+    hollow = trimesh.Trimesh(raw.vert_properties[:, :3], raw.tri_verts, process=False)
+
+    solid_mesh, info = mesh.solidify_hollow(hollow, grid_n=96, erode_mm=2.2, cut_mm=0.4)
+    assert info["solidified"]
+    shells = solid_mesh.split(only_watertight=False, repair=False)
+    assert len(shells) == 1
+    assert shells[0].is_watertight and shells[0].volume > 0
+
+
+def test_solidify_preserves_multi_region_core_across_narrow_neck(tmp_path):
+    import manifold3d as md
+
+    # Hourglass / bust-like hollow shell (lower torso + narrow neck + upper head):
+    # erosion separates the interior core into two big regions; both must be kept.
+    def _m(t):
+        return md.Manifold(md.Mesh(np.asarray(t.vertices, dtype=np.float32), np.asarray(t.faces, dtype=np.uint32)))
+
+    bot_out = trimesh.creation.cylinder(radius=20.0, height=30.0, sections=36).apply_translation([0, 0, 15.0])
+    bot_in = trimesh.creation.cylinder(radius=17.5, height=28.0, sections=36).apply_translation([0, 0, 13.0])
+    neck = trimesh.creation.cylinder(radius=5.0, height=12.0, sections=24).apply_translation([0, 0, 34.0])
+    head_out = trimesh.creation.icosphere(subdivisions=3, radius=18.0).apply_translation([0, 0, 52.0])
+    head_in = trimesh.creation.icosphere(subdivisions=3, radius=15.5).apply_translation([0, 0, 52.0])
+    raw = ((_m(bot_out) - _m(bot_in)) + _m(neck) + (_m(head_out) - _m(head_in))).to_mesh()
+    hollow = trimesh.Trimesh(raw.vert_properties[:, :3], raw.tri_verts, process=False)
+
+    solid_mesh, info = mesh.solidify_hollow(hollow, grid_n=96, erode_mm=3.0, cut_mm=0.4)
+    assert info["solidified"]
+    expected_full_vol = bot_out.volume + head_out.volume
+    # Must fill both torso and head, not drop the head!
+    assert solid_mesh.volume > expected_full_vol * 0.75
+    assert all(s.volume > 0 for s in solid_mesh.split(only_watertight=False, repair=False))
+
+
+def test_separate_stl_pinches_keeps_z_floor_coplanar():
+    # Two cubes sharing an edge at Z=0 (4-face pinch edge right on the bed plane).
+    a = trimesh.creation.box([10, 10, 10]).apply_translation([0, 0, 5])
+    b = trimesh.creation.box([10, 10, 10]).apply_translation([10, 10, 5])
+    combined = trimesh.util.concatenate([a, b])
+    combined.merge_vertices()
+    separated = mesh._separate_stl_pinches(combined)
+    assert separated is not None
+    assert separated.bounds[0, 2] == pytest.approx(0.0, abs=1e-6)
+    on_floor = np.all(separated.triangles[:, :, 2] <= 1e-5, axis=1)
+    assert float(separated.area_faces[on_floor].sum()) == pytest.approx(200.0, abs=1.0)
+
+
+def test_split_bodies_handles_orphan_negative_micro_void_and_preserves_intentional_cavity(tmp_path, capsys):
+    # Main hollow body (intentional cavity) + real detached detail + tiny orphan negative bubble outside bounds.
+    outer = trimesh.creation.box([30, 30, 30])
+    cavity = trimesh.creation.box([20, 20, 20])
+    cavity.invert()
+    detail = trimesh.creation.box([6, 6, 6]).apply_translation([25, 0, 0])
+    orphan_void = trimesh.creation.box([0.5, 0.5, 0.5]).apply_translation([-20, 0, 0])
+    orphan_void.invert()
+
+    src = tmp_path / "with_voids.stl"
+    trimesh.util.concatenate([outer, cavity, detail, orphan_void]).export(src)
+    out_dir = tmp_path / "split_out"
+    res = _run(capsys, "split", src, "-d", out_dir)
+    assert len(res["objects"]) == 2
+    assert res["dropped_negative_shells"] == 1
+    # Intentional cavity must remain intact inside body_01.stl.
+    body1 = mesh.load_mesh(out_dir / "body_01.stl")
+    assert body1.volume == pytest.approx(30**3 - 20**3)
+
+    # A wholly inverted solid (no dominant positive body) must still fail closed.
+    inv_src = tmp_path / "inverted.stl"
+    inv_box = trimesh.creation.box([10, 10, 10])
+    inv_box.invert()
+    inv_box.export(inv_src)
+    _run(capsys, "split", inv_src, "-d", tmp_path / "inv_out", ok=False)
+
+
+def test_bodies_attaches_cavity_with_boundary_grazing_vertex(tmp_path):
+    outer = trimesh.creation.box([20, 20, 20])
+    # Cavity whose top face sits practically flush with the outer top bound (within tol).
+    cavity = trimesh.creation.box([10, 10, 10]).apply_translation([0, 0, 5.0 - 1e-6])
+    cavity.invert()
+    combined = trimesh.util.concatenate([outer, cavity])
+    bodies = mesh._bodies(combined, repair=False)
+    assert len(bodies) == 1
+    assert bodies[0].volume == pytest.approx(20**3 - 10**3)

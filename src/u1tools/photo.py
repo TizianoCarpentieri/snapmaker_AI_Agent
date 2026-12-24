@@ -42,6 +42,23 @@ def _prepare(path: Path, dest: Path | None = None) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _normalize_cutouts(job: Path) -> list[str]:
+    """Normalize trellis-cli --dump-bg outputs (raw_cutout*.png) to ai3d/cutout*.png without data loss."""
+    cutouts: list[Path] = []
+    for src in sorted(job.glob("raw_cutout*.png")):
+        suffix = src.name.removeprefix("raw_cutout")
+        dest = job / f"cutout{suffix}"
+        if not dest.exists():
+            src.replace(dest)
+            cutouts.append(dest)
+        else:
+            cutouts.append(src)
+    for existing in sorted(job.glob("cutout*.png")):
+        if existing not in cutouts:
+            cutouts.append(existing)
+    return [str(p) for p in sorted(cutouts, key=lambda p: p.name)]
+
+
 def _generate(args, root: Path, job: Path, images: list[str]) -> None:
     env = root / ".venv-ai3d"
     cloud = args.engine == "fal-meshy"
@@ -98,6 +115,7 @@ def _generate(args, root: Path, job: Path, images: list[str]) -> None:
     if proc.returncode or not (job / "raw.glb").is_file():
         raise ValueError("Cloud worker failed. Check stderr and fal history before retrying." if cloud
                          else "Local engine failed. Check stderr, GPU driver, VRAM and weights.")
+    _normalize_cutouts(job)
 
 
 def process(raw: Path, out: Path, height: float, cut: float, keep: bool, profile,
@@ -177,6 +195,22 @@ def run(args: argparse.Namespace, root: Path) -> dict:
             meta["d3d_cfg"] = args.d3d_cfg
         if getattr(args, "d3d_max_tokens", None) is not None:
             meta["d3d_max_tokens"] = args.d3d_max_tokens
+    elif args.engine == "pixal3d-mv":
+        meta.update(
+            seed=args.seed,
+            resolution=args.resolution,
+            consistency_policy=getattr(args, "consistency_policy", "report_only"),
+            estimate_cameras=bool(getattr(args, "estimate_cameras", False)),
+        )
+        if getattr(args, "cameras", None) is not None:
+            meta["cameras"] = str(args.cameras)
+        if getattr(args, "fov", None) is not None:
+            meta["fov"] = args.fov
+        if getattr(args, "solidify", False):
+            meta["solidify"] = True
+            meta["level_tilt"] = bool(getattr(args, "level_tilt", False))
+        if getattr(args, "target_faces", None) is not None:
+            meta["target_faces"] = args.target_faces
     if args.dry_run:
         return {"ok": True, "dry_run": True, "route": choice, "input": meta, "approval_sha256": approval}
     if args.concept and args.approved_sha256 != approval:
@@ -195,8 +229,34 @@ def run(args: argparse.Namespace, root: Path) -> dict:
             raise ValueError("Input changed after review. Recheck the photos.")
         names.append(name)
     (job / "job.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    _generate(args, root, job, names)
+    mv_report = None
+    if args.engine == "pixal3d-mv":
+        from u1tools.pixal3d_mv import prepare_and_reconstruct
+
+        if args.resolution not in (1024, 1536):
+            raise ValueError("pixal3d-mv supports --resolution 1024 or 1536.")
+        az_str = getattr(args, "azimuths", None)
+        az = [float(x.strip()) for x in az_str.split(",") if x.strip()] if az_str else None
+        mv_report = prepare_and_reconstruct(
+            images=[job / n for n in names],
+            out_dir=out,
+            root=root,
+            cameras_manifest=getattr(args, "cameras", None),
+            estimate_cameras=bool(getattr(args, "estimate_cameras", False)),
+            azimuths_deg=az,
+            elevation_deg=float(getattr(args, "elevation", 0.0) or 0.0),
+            hfov_deg=float(args.fov) if getattr(args, "fov", None) is not None else 40.0,
+            consistency_policy=getattr(args, "consistency_policy", "report_only"),
+            resolution=int(args.resolution),
+            seed=int(args.seed),
+            decimation_target=int(args.target_faces) if getattr(args, "target_faces", None) else 1_000_000,
+        )
+        if mv_report.get("status") == "needs_2d_fix":
+            return {"ok": True, "input": meta, **mv_report}
+    else:
+        _generate(args, root, job, names)
     raw = job / "raw.glb"
+    cutouts = _normalize_cutouts(job)
     qem_bin = trellis.post_replay_binary(trellis.binary(root / ".venv-ai3d"))
     result = process(
         raw, out, args.height_mm, args.cut_mm, args.keep_parts, profile,
@@ -205,7 +265,13 @@ def run(args: argparse.Namespace, root: Path) -> dict:
         target_faces=getattr(args, "target_faces", None),
         qem_bin=qem_bin,
     )
-    return {"raw": str(raw), "input": meta, **result}
+    payload = {"raw": str(raw), "input": meta, **result}
+    if mv_report is not None:
+        payload["mv"] = mv_report
+    if cutouts:
+        payload["cutout"] = cutouts[0]
+        payload["cutouts"] = cutouts
+    return payload
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -218,7 +284,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--engine", choices=ENGINES, default="trellis2")
     p.add_argument("--resolution", type=int, choices=(512, 1024, 1536), default=1024, help="local only")
     p.add_argument("--seed", type=int, default=42, help="local only")
-    p.add_argument("--fov", type=float, help="camera vertical FoV in degrees (e.g. 30 for telephoto pixal3d)")
+    p.add_argument("--fov", type=float, help="camera horizontal FoV in degrees (e.g. 30 for telephoto pixal3d)")
     p.add_argument("--dump-bg", action="store_true", help="save BiRefNet foreground cutout in ai3d/cutout.png")
     p.add_argument("--solidify", action="store_true", help="fill hollow narrow-band DC shell losslessly")
     p.add_argument("--level-tilt", action="store_true", help="level a slightly tilted base during --solidify")
@@ -227,6 +293,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--d3d-steps", type=int, help="Direct3D-V3 sampling steps (e.g. 14)")
     p.add_argument("--d3d-cfg", type=float, help="Direct3D-V3 guidance scale (e.g. 5.0)")
     p.add_argument("--d3d-max-tokens", type=int, help="Direct3D-V3 token cap (<65535, default 56000 at >=1024)")
+    p.add_argument("--cameras", type=Path, help="Known P0/P1 camera manifest JSON (pixal3d-mv)")
+    p.add_argument("--estimate-cameras", action="store_true", help="Estimate cameras/depth via MapAnything (pixal3d-mv)")
+    p.add_argument("--azimuths", help="Comma-separated turnaround azimuths in degrees (pixal3d-mv)")
+    p.add_argument("--elevation", type=float, default=0.0, help="Turnaround elevation in degrees (pixal3d-mv)")
+    p.add_argument(
+        "--consistency-policy",
+        choices=("report_only", "mask_or_exclude", "propose_2d_fix"),
+        default="report_only",
+        help="Multi-view consistency conflict policy (pixal3d-mv)",
+    )
     p.add_argument("--concept", action="store_true", help="require approval of a generated concept")
     p.add_argument("--approved-sha256")
     p.add_argument("--allow-paid-cloud", action="store_true", help="consent to upload and billing for this job")
