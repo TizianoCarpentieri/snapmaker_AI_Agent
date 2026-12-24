@@ -31,7 +31,8 @@ Follow this order on every new PC or new request:
 | `cad` precise measured part | [compiling-cad](skills/compiling-cad/SKILL.md) | `u1 compile` | core + OpenSCAD (`~30 MB`) or `cad` (`build123d`) |
 | `mesh` edit STL / OBJ / 3MF / GLB | [editing-mesh](skills/editing-mesh/SKILL.md) | `u1 mesh` | core; `mesh-edit` only for voxel remesh |
 | `photo` 1 or 3–4 views | [image-to-3d](skills/image-to-3d/SKILL.md) | `u1 photo` | `ai3d-local` (`~11.1 GB`, NVIDIA GPU) or opt-in `ai3d-cloud` |
-| `organic` sculpture from words | [creating-organic](skills/creating-organic/SKILL.md) | `u1 concept` → approved 2D → `u1 photo --concept` | image tool + photo pack |
+| `photo` / `organic` via Rodin MCP | [rodin-mcp](skills/rodin-mcp/SKILL.md) | `u1 route photo\|organic --engine rodin-mcp` | Hyper3D Rodin MCP (`https://api.hyper3d.com/api/mcp`, OAuth) or `@hyper3d/cli` |
+| `organic` sculpture from words | [creating-organic](skills/creating-organic/SKILL.md) | `u1 concept` → approved 2D → `u1 photo --concept` or Rodin MCP | image tool + photo pack / Rodin MCP |
 
 3. **Gate every missing dependency behind user confirmation.**
    - If `u1 route` returns `ready: true` and no blocking `missing_actions` → **start working immediately**.
@@ -40,7 +41,11 @@ Follow this order on every new PC or new request:
      2. Explain clearly in the user's language **what is missing**, **why it is needed for their request**, and the **approximate download size / prerequisites** (OpenSCAD, Snapmaker Orca / OrcaSlicer, `build123d`, `mesh-edit`, TRELLIS.2 weights, or `u1 profiles sync`).
      3. Wait for an explicit **OK**, install **only** what is required for the requested task, re-run `u1 doctor` / `u1 route`, and proceed.
 
-4. **Design, verify visually, and hand off.** Follow [skills/u1-pipeline/SKILL.md](skills/u1-pipeline/SKILL.md): converge on `preview → dfam → visual approval → handoff` (`models/<name>/part.3mf` + slicer guide).
+4. **Assess capabilities, plan with consent, verify visually, and propose 3 slicer variants.**
+   - Read `capabilities` from `u1 doctor` to check what this PC can really do: **local AI 3D** (GPU/VRAM), **CAD** (`OpenSCAD`/`build123d`) for precision geometry or modifications, **image/mesh verification & repair** (`u1 preview`, `u1 dfam`, `u1 mesh`, `u1 eval`, `u1 mv-check`), **Hyper3D Rodin MCP / CLI**, and **installed slicers**.
+   - For organic/figurative sculptures — or PCs without a strong NVIDIA GPU — honestly propose **[Hyper3D Rodin MCP](skills/rodin-mcp/SKILL.md)**: if unconfigured, guide the user to add `https://api.hyper3d.com/api/mcp` (or `@hyper3d/cli`); if configured, guide OAuth sign-in if needed; **always present a clear, tailored action plan and wait for explicit consent before generating or spending credits**.
+   - Follow [skills/u1-pipeline/SKILL.md](skills/u1-pipeline/SKILL.md): converge on `preview → dfam → visual approval → handoff` (`models/<name>/part.3mf` + slicer guide).
+   - Once the `.3mf` is approved, confirm **which slicer** the user will use, consult its **official documentation** (never guess setting names), and present **3 concrete print variants** (Maximum Safety & Detail · Balanced · Fast & Material-Saving) comparing **time, reliability/safety, and filament grams** — running real `u1 slice --set ...` + `u1 check-gcode` + `u1 compare-slices` whenever a CLI slicer is available.
 
 ## Geometry & AI 3D guardrails
 

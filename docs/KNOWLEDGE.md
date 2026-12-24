@@ -61,8 +61,9 @@ Leggi `u1 doctor`, quindi `u1 route CASO` (aggiungendo `--need-slice` se servono
 | --- | --- | --- | --- |
 | `cad` per quote, parti funzionali e incastri | compiling-cad | `u1 compile` | core + OpenSCAD o `cad` |
 | `mesh` per modifiche a file esistenti | editing-mesh | `u1 mesh` | core, `mesh-edit` per voxel |
-| `photo` da una o 3–4 viste | image-to-3d | `u1 photo` | `ai3d-local` o `ai3d-cloud` con consenso |
-| `organic` per una scultura originale | creating-organic | `u1 concept` → approvazione immagine → `u1 photo --concept` | strumento immagini + pack foto |
+| `photo` da una o 3–4 viste (locale / fal) | image-to-3d | `u1 photo` | `ai3d-local` o `ai3d-cloud` con consenso |
+| `photo` / `organic` via Hyper3D Rodin MCP | rodin-mcp | `u1 route photo\|organic --engine rodin-mcp` | MCP `https://api.hyper3d.com/api/mcp` (OAuth) o `@hyper3d/cli` |
+| `organic` per una scultura originale | creating-organic | `u1 concept` → approvazione immagine → `u1 photo --concept` o Rodin MCP | strumento immagini + pack foto / Rodin MCP |
 
 Il generatore propone una forma. Conserva il GLB originale, il seed quando disponibile e le viste approvate. L'inferenza può variare. Se il binario locale non offre `--view`, il risultato di `ai3d_local_multiview` resta falso. Non scartare foto né passare al cloud di nascosto. Per il cloud ottieni consenso specifico a invio e spesa per ogni lavoro.
 
@@ -139,6 +140,8 @@ Usa i valori del profilo attivo (`nozzle_mm`, `bed_mm`, `safe_bed_mm`, `extruder
   1. *Cucitura dipinta nella mesh:* oltre a `seam_position` in `project_settings.config`, controlla sempre gli attributi `paint_seam` sui triangoli in `3D/Objects/*.model` — Orca conserva la cucitura dipinta dentro la geometria anche quando `seam_position = aligned`.
   2. *Supporti ad albero su sculture organiche (0,4 mm, layer 0,16 mm):* `tree_support_wall_count = 0` (*Auto*) genera tronchi a 2 pareti (+20 g / +1 h), mentre `support_threshold_angle = 18°` con `support_critical_regions_only = 1` in Snapmaker Orca 2.4.2 può gonfiare i supporti fino al ~45% della stampa; al contrario `30°` + solo aree critiche lascia decine di isole sospese. Baseline solida verificata: `tree_support_wall_count = 1`, `support_threshold_angle = 25°`, `support_critical_regions_only = 0`, `support_on_build_plate_only = 1`, `support_top_z_distance = 0,18 mm`, `support_interface_spacing = 0,2 mm` — stile **`organic`** per massima pulizia sbalzi e quasi zero micro-punte, **`tree_slim`** per risparmiare ~40 min.
   3. *Riproducibilità tra PC e crash CLI `--export-3mf`:* per ottenere tempi e grammi identici all'apertura su un altro PC, esporta il `.3mf` nativamente con la stessa versione di Snapmaker Orca (`2.4.2`), preset ufficiali `@Snapmaker U1` (`stainless_steel`, 4 slot filamento, senza `compatible_prints`) e non da OrcaSlicer upstream (`2.3.x`). Su Windows, Snapmaker Orca 2.4.2 CLI può andare in crash (`0xC0000005` dopo `calc_exclude_triangles`) se riceve `--export-3mf`: `src/u1tools/slice.py` gestisce il retry automatico senza `--export-3mf` leggendo direttamente `plate_1.gcode`.
+  4. *Ottimizzazione Slicer-Aware (Docs-first) con 3 varianti di stampa:* dopo l'approvazione visiva del `.3mf`, individua sempre **lo slicer reale dell'utente** (Snapmaker Orca, OrcaSlicer, Bambu Studio, PrusaSlicer, Cura, …), consulta la **documentazione ufficiale** di quello slicer per i nomi reali dei parametri e proponi **3 versioni concrete** (*Massima Sicurezza & Dettaglio*, *Bilanciata*, *Rapida & Risparmio Materiale*) confrontando tempi, sicurezza del risultato e grammi. Quando lo slicer supporta CLI (`tiers.slicing = true`), genera le 3 varianti con `u1 slice --set KEY=VALUE`, validale con `u1 check-gcode` e confrontale con `u1 compare-slices`.
+  5. *Hyper3D Rodin MCP opt-in guidato (`skills/rodin-mcp/SKILL.md`):* controlla sempre `capabilities` in `u1 doctor` (AI 3D locale, CAD, verifica immagini/mesh, Rodin MCP, slicer). Se Rodin MCP manca e serve un salto di qualità organica (o manca GPU locale), guida il setup di `https://api.hyper3d.com/api/mcp` (o `@hyper3d/cli`); se presente, verifica l'autenticazione OAuth e **chiedi sempre il consenso su un piano dettagliato prima di consumare crediti**, seguendo poi `u1 mesh` + `u1 preview` (7 viste) + `u1 dfam` + `.3mf`.
 
 ## 5. Sicurezza e Fail-Closed (Non Negoziabile)
 
@@ -200,7 +203,7 @@ models/<nome>/README.md            # quote, materiale, note
 | Manuale operativo | `docs/KNOWLEDGE.md` | Regole DfAM, dialogo, qualità sculture, livelli 0/1/2, safety |
 | Schede & preset stampanti | `printers/*.json`, `printers/*.md` | Snapmaker U1, Klipper generica, FDM generica, Bambu, Prusa, Ender-3 V3, Voron |
 | Profilo utente locale | `.u1/profile.json` *(gitignored)* | Configurazione attiva della stampante dell'utente |
-| Procedure | `skills/<nome>/SKILL.md` | 12 skill universali, mappa in `skills/README.md` |
+| Procedure | `skills/<nome>/SKILL.md` | 13 skill universali (inclusa `rodin-mcp`), mappa in `skills/README.md` |
 | Ingressi e ottimizzazione | `src/u1tools/` | `route`, `setup-pack`, `mesh`, `concept`, `photo`, `compare-slices` |
 | CLI deterministico | `python scripts/u1` → `src/u1tools/` | `doctor`, `discover`, `init`, `profile`, `profiles`, `compile`, `preview`, `dfam`, `assemble`, `handoff`, `open`, `slice`, `check-gcode`, `printer` |
 | Backend di rete | `src/u1tools/backends/` | `none`, `moonraker-generic`, `moonraker-u1` |

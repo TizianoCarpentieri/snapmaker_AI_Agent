@@ -20,11 +20,16 @@ python scripts/u1 profiles flatten path/to/profile.json -o profiles/local/out.js
 
 `u1 slice` **rifiuta via codice** qualsiasi profilo JSON che contiene ancora `"inherits"`.
 
-## Passo 2 — Slice + Validazione automatica + Riepilogo umano
+## Passo 2 — Slice + Validazione automatica + Override per varianti
 
 ```bash
 # Usa automaticamente i profili salvati in .u1/profile.json:
 python scripts/u1 slice models/<nome>/part.3mf -d models/<nome>/slice
+
+# Con override puliti per una variante (non modifica i profili in profiles/local/):
+python scripts/u1 slice models/<nome>/part.3mf -d models/<nome>/slice_safe \
+  --set layer_height=0.16 --set wall_loops=3 --set sparse_infill_density=10% \
+  --set enable_support=1 --set support_type=tree(auto) --set support_style=organic
 
 # Oppure multi-filamento esplicito:
 python scripts/u1 slice models/<nome>/part.3mf -d models/<nome>/slice \
@@ -49,6 +54,25 @@ python scripts/u1 check-gcode models/<nome>/slice/part.gcode
 ```
 
 Se la validazione fallisce (`ok: false`): **non modificare mai il G-code a mano**. Correggi i profili/modello e riesegui `u1 slice`, oppure usa la GUI dello slicer.
+
+## Ottimizzazione Slicer-Aware (Docs-first) e Proposta di 3 Varianti
+
+Dopo l'approvazione visiva del modello `.3mf` / `.stl`, **prima di chiudere la consegna**:
+
+1. **Identifica lo slicer reale dell'utente** (es. Snapmaker Orca, OrcaSlicer, Bambu Studio, PrusaSlicer, Cura) con versione, diametro ugello e materiale (leggendo `.u1/profile.json` o chiedendo con una domanda diretta).
+2. **Consulta sempre la documentazione ufficiale** (e i profili reali del sistema) per quello specifico slicer prima di citare nomi di parametri, tipi di supporto, valori di cucitura o flag CLI. Non inventare mai nomi di impostazioni.
+3. **Proponi sempre 3 versioni concrete a confronto** su **tempi**, **sicurezza/affidabilità del risultato** e **grammi di materiale**:
+   - **Variante 1 — Massima Sicurezza & Dettaglio:** layer fine (es. `0,12–0,16 mm`), `3` pareti, supporti completi conservativi (`organic` / `25°` / `wall_count=1` / `critici=OFF` su Orca), brim se l'appoggio è ridotto, cucitura sul retro. Massima affidabilità estetica e meccanica.
+   - **Variante 2 — Bilanciata *(Consigliata)*:** layer intermedio (es. `0,16 mm` o variabile), `2–3` pareti, riempimento efficiente (`8–10%` gyroid/lightning su pezzi decorativi), supporti puliti (`tree_slim` dove sicuri). Miglior equilibrio tra tempo, grammi e qualità.
+   - **Variante 3 — Rapida & Risparmio Materiale:** layer più veloce (es. `0,20 mm`), `2` pareti, riempimento ridotto (`5%` o strategia leggera solo dopo verifica di tenuta dei tetti/sbalzi), supporti essenziali sicuri. Minimo consumo e tempo senza compromettere la riuscita.
+4. **Con CLI disponibile (`tiers.slicing = true`):** genera davvero tutte e 3 le varianti in cartelle distinte tramite `u1 slice ... --set KEY=VALUE` (o `--process-overrides`), validale tutte con `u1 check-gcode` e confronta tempi e grammi reali con `u1 compare-slices`:
+   ```bash
+   python scripts/u1 slice models/<nome>/part.3mf -d models/<nome>/v1_sicura --set layer_height=0.16 --set wall_loops=3 --set sparse_infill_density=10%
+   python scripts/u1 slice models/<nome>/part.3mf -d models/<nome>/v2_bilanciata --set layer_height=0.16 --set wall_loops=2 --set sparse_infill_density=8%
+   python scripts/u1 slice models/<nome>/part.3mf -d models/<nome>/v3_rapida --set layer_height=0.20 --set wall_loops=2 --set sparse_infill_density=5%
+   python scripts/u1 compare-slices models/<nome>/v1_sicura/*.gcode models/<nome>/v2_bilanciata/*.gcode models/<nome>/v3_rapida/*.gcode
+   ```
+5. **Solo GUI (Livello 0 o slicer senza CLI, es. Cura):** consegna `part.3mf` + una tabella chiara con le **3 varianti** usando i nomi esatti dei parametri della documentazione ufficiale dello slicer scelto dall'utente, così possa scegliere in 10 secondi in base a priorità di tempo, sicurezza o grammi.
 
 ## Confrontare le varianti dopo lo slicing
 

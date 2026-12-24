@@ -22,8 +22,9 @@ See [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) for full hardware tiers and the
 | Mechanical, measured part / `cad` | [compiling-cad](skills/compiling-cad/SKILL.md) | `u1 compile` | core + OpenSCAD (`~30 MB`) or `cad` (`build123d`) |
 | Existing STL, OBJ, 3MF, GLB / `mesh` | [editing-mesh](skills/editing-mesh/SKILL.md) | `u1 mesh` | core; `mesh-edit` only for voxel remesh |
 | 1 or 3–4 views / `photo` | [image-to-3d](skills/image-to-3d/SKILL.md) | `u1 photo` | `ai3d-local` (`~11.1 GB`, add `--multiview` for 3–4 views) or opt-in `ai3d-cloud` |
-| Sculpture from words / `organic` | [creating-organic](skills/creating-organic/SKILL.md) | `u1 concept` → approved image → `u1 photo --concept` | agent image tool + photo pack |
-| Print estimates / slicing (`--need-slice`) | [slicing-orca](skills/slicing-orca/SKILL.md) | `u1 profiles sync` → `u1 slice` / `u1 compare-slices` | CLI slicer (`snapmaker-orca` / `orcaslicer`, `~200 MB`) + flattened JSON profiles |
+| Organic / photo via Hyper3D Rodin MCP | [rodin-mcp](skills/rodin-mcp/SKILL.md) | `u1 route photo\|organic --engine rodin-mcp` | Hyper3D Rodin MCP (`https://api.hyper3d.com/api/mcp`, OAuth) or `@hyper3d/cli` |
+| Sculpture from words / `organic` | [creating-organic](skills/creating-organic/SKILL.md) | `u1 concept` → approved image → `u1 photo --concept` or Rodin MCP | agent image tool + photo pack / Rodin MCP |
+| Print estimates & 3 slicer variants (`--need-slice`) | [slicing-orca](skills/slicing-orca/SKILL.md) | `u1 profiles sync` → `u1 slice --set` / `u1 compare-slices` | CLI slicer (`snapmaker-orca` / `orcaslicer`, `~200 MB`) + flattened JSON profiles |
 
 All routes converge on `preview → dfam → visual approval → handoff`. Levels 1–2 add `slice → check-gcode → printer`. [Compare approved slices](skills/slicing-orca/SKILL.md) for time and material only after checking detail and support. RTX 3090 Windows setup, multiview build (`6b9d57fb`), TRELLIS.2 single/multi-view (`512`/`1024`/`1536`), Pixal3D (`1024`/`1536`, `--fov`), native **Pixal3D MV** (`1024`/`1536`, `u1 mv-reconstruct` / `--engine pixal3d-mv`, `MapAnything Apache`, synthetic P0 gate & real turnaround with injected inconsistencies verified), composite **P1 → P2** refinement (`--refine direct3d` + GPU `fuse-p2` visibility-safe rear fusion, validated on both real handheld photos of `donna_nera_oro` with VLM framing + FFT de-striping and stylized `test_swing` with VLM hands/limbs masks), Direct3D-V3 (`1024`/`1536`, pure & `--coarse-mesh`), lossless hollow solidification (`u1 mesh solidify`), `post-replay` OBJ QEM decimation, and real Snapmaker Orca 2.4.2 CLI/GUI slicing (including auto-retry without crashing `--export-3mf`) + `u1 check-gcode` + `u1 compare-slices` are field-tested (see [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md), [docs/ESITO_P1_P2_RTX3090.md](docs/ESITO_P1_P2_RTX3090.md), [docs/ESITO_BENCHMARK_VLM_3D.md](docs/ESITO_BENCHMARK_VLM_3D.md), [docs/ESITO_TUNING_LOCALE_RTX3090.md](docs/ESITO_TUNING_LOCALE_RTX3090.md), and [printers/snapmaker_u1.md](printers/snapmaker_u1.md)); paid cloud service automation and physical print validation remain open.
 
@@ -69,7 +70,8 @@ All routes converge on `preview → dfam → visual approval → handoff`. Level
 | [skills/inspecting-geometry/SKILL.md](skills/inspecting-geometry/SKILL.md) | Multi-angle PNG visual inspection |
 | [skills/validating-dfam/SKILL.md](skills/validating-dfam/SKILL.md) | Deterministic wall, overhang, watertight, and bed-fit checks |
 | [skills/assembling-3mf/SKILL.md](skills/assembling-3mf/SKILL.md) | Compliant multi-part / multi-color 3MF assembly (`#RRGGBB` + `model_settings.config`) |
-| [skills/slicing-orca/SKILL.md](skills/slicing-orca/SKILL.md) | Opt-in CLI slicing with auto-flattened profiles and G-code verification (Level 1+) |
+| [skills/rodin-mcp/SKILL.md](skills/rodin-mcp/SKILL.md) | Opt-in Hyper3D Rodin MCP guided setup, OAuth auth, explicit plan consent, and `u1` verification loop |
+| [skills/slicing-orca/SKILL.md](skills/slicing-orca/SKILL.md) | Slicer-aware docs-first optimization (3 variants: safe/balanced/fast), `u1 slice --set`, and G-code verification |
 | [skills/controlling-u1/SKILL.md](skills/controlling-u1/SKILL.md) | Opt-in LAN upload (`print=false`), deterministic `preflight`, and gated print start (Level 2) |
 
 ## Code, scripts & verification

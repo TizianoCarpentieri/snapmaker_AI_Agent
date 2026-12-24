@@ -21,6 +21,7 @@ REQUIRED_SKILLS = (
     "compiling-cad",
     "image-to-3d",
     "creating-organic",
+    "rodin-mcp",
     "editing-mesh",
     "inspecting-geometry",
     "validating-dfam",
@@ -30,6 +31,8 @@ REQUIRED_SKILLS = (
     "checking-environment",
     "configuring-printer",
 )
+
+RODIN_MCP_ENDPOINT = "https://api.hyper3d.com/api/mcp"
 
 CORE_IMPORTS = ("numpy", "trimesh", "PIL", "lxml", "requests", "scipy", "rtree", "networkx")
 
@@ -165,6 +168,53 @@ def _probe_p1_mv_runtime(root: Path) -> dict[str, Any]:
     }
 
 
+def _probe_rodin_mcp() -> dict[str, Any]:
+    """Read-only local probe for Hyper3D Rodin MCP configuration and @hyper3d/cli. Never reads or exposes tokens."""
+    cli_path = shutil.which("hyper3d")
+    home = Path.home()
+    candidates: list[Path] = []
+    override = os.getenv("U1_MCP_CONFIG_PATH", "").strip()
+    if override:
+        candidates.extend(Path(p.strip()).expanduser() for p in override.split(os.pathsep) if p.strip())
+    else:
+        candidates.extend([
+            home / ".gemini" / "config" / "mcp_config.json",
+            home / ".gemini" / "antigravity" / "mcp_config.json",
+            home / ".claude.json",
+            home / ".claude" / "settings.json",
+            home / ".cursor" / "mcp.json",
+            home / ".codex" / "config.toml",
+            home / ".config" / "Claude" / "claude_desktop_config.json",
+        ])
+        appdata = os.getenv("APPDATA", "").strip()
+        if appdata:
+            candidates.append(Path(appdata) / "Claude" / "claude_desktop_config.json")
+
+    seen: set[str] = set()
+    configs_found: list[str] = []
+    for path in candidates:
+        key = str(path).lower()
+        if key in seen or not path.is_file():
+            continue
+        seen.add(key)
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        low = text.lower()
+        if "api.hyper3d.com/api/mcp" in low or '"hyper3d"' in low or "[mcp_servers.hyper3d]" in low:
+            configs_found.append(str(path))
+
+    return {
+        "configured": bool(configs_found or cli_path),
+        "mcp_configured": bool(configs_found),
+        "mcp_configs_found": configs_found,
+        "cli_path": cli_path,
+        "endpoint": RODIN_MCP_ENDPOINT,
+        "requires_opt_in": True,
+    }
+
+
 def _optional_status(root: Path) -> dict:
     from u1tools import trellis
     from u1tools.packs import python_in
@@ -184,6 +234,7 @@ def _optional_status(root: Path) -> dict:
                       "import importlib.util as u, sys; sys.exit(not all(u.find_spec(n) for n in "
                       "('PIL','rembg','onnxruntime','requests')))"])[0] == 0
     p1_mv = _probe_p1_mv_runtime(root)
+    rodin_mcp = _probe_rodin_mcp()
     return {
         "nvidia": nvidia, "blender": _blender(),
         "cuda_toolkit": {"nvcc": nvcc, "version": version if code == 0 else None},
@@ -204,6 +255,7 @@ def _optional_status(root: Path) -> dict:
                 **p1_mv["pixal3d_mv"],
             },
             "mapanything": p1_mv["mapanything"],
+            "rodin_mcp": rodin_mcp,
             "cloud": {"engine": "fal-meshy", "packages": cloud,
                       "key_configured": bool(os.getenv("FAL_KEY", "").strip()), "requires_opt_in": True},
         },
@@ -414,6 +466,9 @@ def collect(root: Path | None = None) -> dict[str, Any]:
         core_ok and local["max_vram_mib"] and map_info.get("packages") and map_info.get("weights_present")
     )
     cloud_ready = mesh_ready and ai["cloud"]["packages"] and ai["cloud"]["key_configured"]
+    rodin_info = ai.get("rodin_mcp") or {}
+    rodin_ready = bool(core_ok and rodin_info.get("configured"))
+    any_local_ai3d = bool(local_ready or pixal3d_ready or pixal3d_mv_ready or direct3d_ready)
     cad_ready = core_ok and (bool(scad_info and scad_info["ok"]) or optional["build123d"])
     if local["max_vram_mib"] and local["max_vram_mib"] < 24 * 1024:
         warnings.append("Below the 24 GiB target. Try --resolution 512 first. VRAM use depends on the subject.")
@@ -454,6 +509,16 @@ def collect(root: Path | None = None) -> dict[str, Any]:
         "path_uv": bool(shutil.which("uv")),
         "errors": errors,
         "warnings": warnings,
+        "capabilities": {
+            "local_ai3d": any_local_ai3d,
+            "local_gpu_vram_mib": local["max_vram_mib"],
+            "cad": cad_ready,
+            "cad_backends": [b for b, ok in (("openscad", bool(scad_info and scad_info["ok"])), ("build123d", optional["build123d"])) if ok],
+            "image_and_mesh_verification": mesh_ready,
+            "rodin_mcp": rodin_ready,
+            "slicing_cli": slicing_ready,
+            "slicer_gui": active_slicer_bin is not None,
+        },
         "tiers": {
             "core": core_ok,
             "core_llm_cad_loop": cad_ready,
@@ -465,6 +530,7 @@ def collect(root: Path | None = None) -> dict[str, Any]:
             "ai3d_local_pixal3d_mv": pixal3d_mv_ready,
             "ai3d_local_direct3d": direct3d_ready,
             "camera_estimator_mapanything": mapanything_ready,
+            "ai3d_rodin_mcp": rodin_ready,
             "ai3d_cloud": cloud_ready,
             "slicing": slicing_ready,
             "slicer_gui": active_slicer_bin is not None,

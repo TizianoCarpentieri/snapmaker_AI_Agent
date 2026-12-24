@@ -29,7 +29,7 @@ def main(argv: list[str] | None = None) -> int:
             "  u1 assemble TOOLMAP.json -o OUT.3mf\n"
             "  u1 handoff STL_OR_TOOLMAP -d models/nome [--tool T0 --material PLA] [--part ...]\n"
             "  u1 open FILE.3mf          open in configured slicer GUI\n"
-            "  u1 slice MODEL -d DIR [--machine M --process P --filament F ...]\n"
+            "  u1 slice MODEL -d DIR [--machine M --process P --filament F --set K=V ...]\n"
             "  u1 check-gcode FILE       validate .gcode / .gcode.3mf safety & human summary\n"
             "  u1 compare-slices FILE FILE ... [--approved FILE]...\n"
             "  u1 printer status|files|snapshot|upload|preflight|start ...\n"

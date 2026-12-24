@@ -454,3 +454,59 @@ def test_photo_normalizes_dump_bg_cutouts_and_fov_help(tmp_path, capsys, job, mo
     help_out = capsys.readouterr().out
     assert "horizontal FoV" in help_out
     assert "vertical FoV" not in help_out
+
+
+def test_rodin_mcp_probe_and_route(tmp_path, monkeypatch, capsys):
+    # 1. Probe offline without hyper3d CLI or MCP config -> configured=False
+    empty_cfg = tmp_path / "mcp_empty.json"
+    empty_cfg.write_text(json.dumps({"mcpServers": {"other": {"serverUrl": "https://example.com"}}}), encoding="utf-8")
+    monkeypatch.setenv("U1_MCP_CONFIG_PATH", str(empty_cfg))
+    monkeypatch.setattr(doctor.shutil, "which", lambda _name: None)
+    probe_none = doctor._probe_rodin_mcp()
+    assert probe_none["configured"] is False
+    assert probe_none["mcp_configured"] is False
+    assert probe_none["endpoint"] == "https://api.hyper3d.com/api/mcp"
+
+    # 2. Probe with Hyper3D MCP config (must never leak unrelated secret tokens)
+    rodin_cfg = tmp_path / "mcp_rodin.json"
+    rodin_cfg.write_text(
+        json.dumps({
+            "mcpServers": {
+                "hyper3d": {
+                    "serverUrl": "https://api.hyper3d.com/api/mcp",
+                    "headers": {"Authorization": "Bearer super-secret-never-echo"},
+                }
+            }
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("U1_MCP_CONFIG_PATH", str(rodin_cfg))
+    probe_ok = doctor._probe_rodin_mcp()
+    assert probe_ok["configured"] is True
+    assert probe_ok["mcp_configured"] is True
+    assert "super-secret-never-echo" not in json.dumps(probe_ok)
+
+    # 3. Route photo/organic with --engine rodin-mcp when missing vs configured
+    st_missing = {
+        "tiers": {"core": True, "core_llm_cad_loop": True, "mesh_edit": True,
+                  "ai3d_local": False, "ai3d_rodin_mcp": False, "ai3d_cloud": False, "slicing": False},
+        "profile": {"configured": True, "id": "snapmaker-u1", "autonomy_level": 0},
+    }
+    monkeypatch.setattr(routing, "collect", lambda: st_missing)
+    r_miss = _call(capsys, "route", "organic", "--engine", "rodin-mcp")
+    assert r_miss["ready"] is False
+    assert r_miss["skill"] == "skills/rodin-mcp/SKILL.md"
+    assert Path(r_miss["skill"]).is_file()
+    assert r_miss["missing_actions"][0]["id"] == "rodin_mcp_setup"
+    assert r_miss["paid_cloud"] is True
+
+    st_ready = {
+        **st_missing,
+        "tiers": {**st_missing["tiers"], "ai3d_rodin_mcp": True},
+    }
+    monkeypatch.setattr(routing, "collect", lambda: st_ready)
+    r_ok = _call(capsys, "route", "photo", "--engine", "rodin-mcp")
+    assert r_ok["ready"] is True
+    assert r_ok["rodin_mcp_available"] is True
+    assert "detailed plan & consent" in r_ok["level_0"]
+
