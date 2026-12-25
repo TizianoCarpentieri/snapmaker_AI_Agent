@@ -559,16 +559,27 @@ def build_publish_pack(
     if generate_renders:
         raw_views = [v for v, _ in _RENDER_VIEW_MAP]
         prev = render_views(stl_path, renders_dir, raw_views, size=render_size)
-        if prev.get("ok"):
-            for raw_name, pub_name in _RENDER_VIEW_MAP:
-                gen = Path(prev["images"][raw_name])
-                target = renders_dir / f"{model_slug}_{pub_name}.png"
-                if gen.is_file():
-                    if gen.resolve() != target.resolve():
-                        if target.exists():
-                            target.unlink()
-                        gen.rename(target)
-                    render_rel_paths.append(target.relative_to(out_dir).as_posix())
+        rendered_images: dict[str, str] = dict(prev.get("images") or {})
+        missing_views = [v for v in raw_views if v not in rendered_images]
+        if missing_views:
+            for fallback_size in ("480,480", "320,320"):
+                if not missing_views:
+                    break
+                retry = render_views(stl_path, renders_dir, missing_views, size=fallback_size)
+                rendered_images.update(retry.get("images") or {})
+                missing_views = [v for v in missing_views if v not in rendered_images]
+        for raw_name, pub_name in _RENDER_VIEW_MAP:
+            gen_str = rendered_images.get(raw_name)
+            if not gen_str:
+                continue
+            gen = Path(gen_str)
+            target = renders_dir / f"{model_slug}_{pub_name}.png"
+            if gen.is_file():
+                if gen.resolve() != target.resolve():
+                    if target.exists():
+                        target.unlink()
+                    gen.rename(target)
+                render_rel_paths.append(target.relative_to(out_dir).as_posix())
 
     if meta_3mf["has_plate_thumbnail"] and src.suffix.lower() == ".3mf":
         with zipfile.ZipFile(src, "r") as z:
